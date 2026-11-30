@@ -1936,7 +1936,20 @@ void main() {
       // 免得后台自愈在本用例里抢先重裁、干扰断言。
       final slicesDir = Directory('${_testTmp.path}/slices');
       final staleSlice = File('${slicesDir.path}/q1.png');
-      if (staleSlice.existsSync()) staleSlice.deleteSync();
+      // Windows：SR2-3 用例里详情页经 Image.file 显示过该切片，mmap
+      // 仍占着文件，直接删报 errno 32（与本文件 tearDownAll 同根因）。
+      // 先清图片缓存放掉句柄，再 5 次重试删（tearDownAll 同款写法），
+      // 最后一次失败也不抛——本用例只要旧切片不在，删不掉不影响断言。
+      imageCache.clear();
+      for (var i = 0; i < 5; i++) {
+        try {
+          if (staleSlice.existsSync()) staleSlice.deleteSync();
+          break;
+        } catch (_) {
+          if (i == 4) break;
+          await Future<void>.delayed(const Duration(milliseconds: 200));
+        }
+      }
       final pageDir = Directory('${_testTmp.path}/imports/rework-task');
       final corruptRel = 'imports/rework-task/corrupt-page.png';
       final corruptFile = File('${pageDir.path}/corrupt-page.png');
