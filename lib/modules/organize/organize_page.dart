@@ -359,12 +359,95 @@ class _OrganizeViewState extends ConsumerState<_OrganizeView> {
     }
   }
 
+  /// A 项：保存时拦截（待核对态直接保存会静默丢旧答案，见
+  /// pending-decisions §一-1）。以下两种待核对态、且本次编辑尚未
+  /// 重新确认（`answerReconfirmed` 为 false）时，保存前弹一次确认：
+  /// （1）库里已挂着 `answerPendingRecheck` 标记（P11：旧答案已置
+  /// NULL、回不来；保存后清除该标记）；
+  /// （2）本次改了选项标签、库里旧答案/正确选项还在——这次保存本身
+  /// 会把旧答案置 NULL、置上标记（数据层 `_applyOptionLabelChangeRules`）。
+  /// 标签比较按顺序（只调换顺序同样会让单选正确选项失效，见数据层注释）。
+  /// 灰色说明小字不恢复：拦截用对话框，不用常驻文案。
+  bool _saveNeedsRecheckIntercept(Question q, OrganizeState st) {
+    if (st.answerReconfirmed) return false;
+    if (q.answerPendingRecheck) return true;
+    if (!isChoiceQuestionType(st.questionType)) return false;
+    final stored = q.optionLabels;
+    final form = st.optionLabels;
+    var labelsChanged = false;
+    if (stored == null || form == null) {
+      labelsChanged = stored != form;
+    } else if (stored.length != form.length) {
+      labelsChanged = true;
+    } else {
+      for (var i = 0; i < stored.length; i++) {
+        if (stored[i] != form[i]) {
+          labelsChanged = true;
+          break;
+        }
+      }
+    }
+    if (!labelsChanged) return false;
+    // 判断题标签固定，不走本分支；其余选择题按数据层同款口径看旧答案在不在。
+    if (st.questionType == 'choice_single') {
+      return (q.correctOption ?? '').isNotEmpty;
+    }
+    if (st.questionType == 'true_false') return false;
+    return (q.answer ?? '').trim().isNotEmpty ||
+        (q.explanation ?? '').trim().isNotEmpty;
+  }
+
+  /// A 项：待核对态保存确认框（settings 页 `_showConfirmDialog` 同款
+  /// AlertDialog；整理页主界面是普通路由，可走 showDialog，队列弹窗
+  /// 那套页内确认框只归队列层用）。点「确认保存」即本次已重新确认
+  /// 当前答案（见 `_trySaveCurrent` 里先置 `answerReconfirmed` 再保存）。
+  Future<bool> _askRecheckSaveConfirm() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dctx) => AlertDialog(
+        title: const Text('标准答案待重新核对'),
+        content: const Text('直接保存将清空旧答案。确认当前答案仍有效，并按当前内容保存吗？'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dctx).pop(false),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(dctx).pop(true),
+            child: const Text('确认保存'),
+          ),
+        ],
+      ),
+    );
+    return ok == true;
+  }
+
+  /// A 项跟进：不走 `_trySaveCurrent` 的保存路径（确认整理、编辑器
+  /// 确认选项）共用本方法——待核对态时先弹一次确认；取消返回
+  /// false（调用方不保存）、确认先置重确认信号再返回 true。
+  /// `_trySaveCurrent` 同样走这里，三条路径同一判断、同一对话框、
+  /// 同一确认语义（见 `_askRecheckSaveConfirm`）。
+  Future<bool> _confirmRecheckIfNeeded() async {
+    final st = ref.read(organizeProvider);
+    final q = st.current;
+    if (q != null && _saveNeedsRecheckIntercept(q, st)) {
+      final confirmed = await _askRecheckSaveConfirm();
+      if (!confirmed || !mounted) return false;
+      _notifier.setAnswerReconfirmed(true);
+    }
+    return true;
+  }
+
   /// 切题 / 开队列 / 跳转前的自动保存（SR2-26）：保存失败不抛错，
   /// 弹提示并返回 false，由调用方拦下本次动作——表单改动仍在内存
   /// 里（控制器与队列行都没动），用户可重试保存。直接放行会
   /// 让重读用旧行重建表单，等于静默丢掉未保存的改动，所以这里
   /// 选择拦下而不是放行。
   Future<bool> _trySaveCurrent() async {
+    // A 项：待核对态直接保存先弹一次确认（见 `_saveNeedsRecheckIntercept`）。
+    // 取消 → 不保存、留在本题；确认 → 本次即已重新确认当前答案，
+    // 带信号保存：旧答案按当前表单内容保留、标记清除（P11 数据层规则）。
+    if (!await _confirmRecheckIfNeeded()) return false;
     try {
       final ok = await _notifier.saveCurrent(
         answer: _answerCtrl.text,
@@ -406,6 +489,8 @@ class _OrganizeViewState extends ConsumerState<_OrganizeView> {
       _openRightSectionOnly(_RightSection.folder);
       return;
     }
+    // A 项跟进：确认整理也不走 `_trySaveCurrent`，待核对态先拦截。
+    if (!await _confirmRecheckIfNeeded()) return;
     await _notifier.confirmCurrent(
       answer: _answerCtrl.text,
       explanation: _explanationCtrl.text,
@@ -1794,6 +1879,12 @@ class _OrganizeViewState extends ConsumerState<_OrganizeView> {
         required bool answerReconfirmed,
         required bool confirmLabels,
       }) async {
+        // A 项跟进：编辑器「确认选项」也不走 `_trySaveCurrent`，
+        // 待核对态先拦截；取消则不确认、不保存。注：REV5 起编辑器
+        // 已无「确认选项」按钮，整理页内此回调目前从界面上触发
+        // 不到（即时保存只在详情页开 `correctOptionSavesImmediately`
+        // 时走）；这里同样拦一道，与其余两条路径保持一致。
+        if (!await _confirmRecheckIfNeeded()) return;
         // 表单值已由 onLabelsChanged/onCorrectOptionChanged 同步进
         // notifier state；这里只触发确认保存（忽略草稿参数）。
         final ok = await _notifier.confirmOptionLabels(

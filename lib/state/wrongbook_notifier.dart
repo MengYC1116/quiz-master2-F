@@ -1197,6 +1197,31 @@ class WrongbookNotifier extends Notifier<WrongbookState> {
         nextDueByQ = const {};
       }
       final existingIds = questions.map((q) => q.id).toSet();
+      // P4 深链路（D 项，方案 b）：initial 只带文件夹、不带学科时，
+      // build() 里 folders 还没读到、反查做不了；首读拿到 folders 后
+      // 在这里按 stateWithConditions 同款规则反查一次：找到 → 补
+      // subjectId，仍落文件夹列表（标题即“学科 · 文件夹”）；
+      // 找不到（文件夹已删）→ 丢 folderId、回书架。只在首读做：
+      // 之后 load() 是刷新，不动用户已选的范围；学科已带时不动。
+      final firstLoad = !state.hasLoaded;
+      var resolvedSubjectId = state.subjectId;
+      String? resolvedFolderId = state.folderId;
+      var resolvedView = state.view;
+      if (firstLoad && resolvedFolderId != null && resolvedSubjectId == null) {
+        Folder? folder;
+        for (final f in folders) {
+          if (f.id == resolvedFolderId) {
+            folder = f;
+            break;
+          }
+        }
+        if (folder != null) {
+          resolvedSubjectId = folder.subjectId;
+        } else {
+          resolvedFolderId = null;
+          resolvedView = WrongbookView.shelf;
+        }
+      }
       final prunedReview = state.reviewSelectAllFiltered
           ? state.reviewSelected
           : state.reviewSelected.intersection(existingIds);
@@ -1227,6 +1252,10 @@ class WrongbookNotifier extends Notifier<WrongbookState> {
         dueCounts: dueCounts,
         pendingOrganizeCounts: pendingOrganizeCounts,
         recordsByQ: byQ,
+        // P4 深链路：首读反查结果（非首读 / 无需反查时等于原值）。
+        view: resolvedView,
+        subjectId: resolvedSubjectId,
+        folderId: resolvedFolderId,
         filterErrorType: filterErrorType,
         // 十六批 B（D-190）：导出勾选只收敛已不存在的题（删题 / 恢复
         // 后重读），不因筛选 / 分页变化而丢。

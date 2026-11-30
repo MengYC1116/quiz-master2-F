@@ -324,11 +324,34 @@ void main() {
       expect(q2Records.length, 1);
 
       // 折叠态：角标同样显示（图标模式右上角）。
+      // 先等折叠按钮位置稳定再点：角标一出现就点时导航布局还未定，
+      // tap 会按旧坐标点偏（全量第 11 轮与单跑复现：327 行警告点不中，
+      // 导航没折叠，后面 333 行找不到「展开导航」）。位置连续两帧
+      // 不变才算稳。
+      Offset? lastFoldCenter;
+      await _pumpUntil(
+        tester,
+        () {
+          if (find.byTooltip('折叠导航').evaluate().isEmpty) return false;
+          final center = tester.getCenter(find.byTooltip('折叠导航'));
+          final stable = lastFoldCenter == center;
+          lastFoldCenter = center;
+          return stable;
+        },
+        reason: '折叠导航按钮位置未稳定',
+      );
       await tester.tap(find.byTooltip('折叠导航'));
       await _pumpUntil(
         tester,
         () => _navText('2').evaluate().isNotEmpty,
         reason: '折叠导航后复习角标 2 未显示',
+      );
+      // 折叠确实发生后才点展开：上面等角标 2 是空过的（角标本来就是 2），
+      // 不能证明导航已折叠；等不到展开按钮就按既有格式报界面未稳定。
+      await _pumpUntil(
+        tester,
+        () => find.byTooltip('展开导航').evaluate().isNotEmpty,
+        reason: '折叠导航后展开按钮未出现',
       );
       await tester.tap(find.byTooltip('展开导航'));
       await _pumpUntil(

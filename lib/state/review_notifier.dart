@@ -357,13 +357,26 @@ class ResumeInfo {
     required this.sessionIndex,
     required this.sessionId,
     required this.mode,
+    this.scopeLabel,
   });
 
   final List<SessionQuestionState> sessionQuestions;
   final int sessionIndex;
   final String sessionId;
   final String mode;
+
+  /// ② 暂停恢复标题退化修复：进会话时的范围标题（组级“学科 · 错因”
+  /// 或过滤文案），随断点持久化；旧断点无该字段时为 null，
+  /// 恢复时回退到现行 scopeLabelForSession 推导。
+  final String? scopeLabel;
 }
+
+/// 断点里持久化的会话范围标题（② 暂停恢复标题退化修复）：
+/// 存在 review_state.per_question_state 的保留键下，不另加 schema 列
+///（该列本来就是 JSON 文本）；键带 \uE000 私用区前缀，与
+/// kNoCauseQueueMarker 同款做法，不会与真实题 id 撞上。
+/// 值形如 {'scopeLabel': '数学 · 计算错误'}。
+const kResumeScopeLabelKey = '\uE000scopeLabel';
 
 /// 复习页日期格式（总结文案共用）。
 String formatReviewDate(DateTime d) =>
@@ -1337,15 +1350,31 @@ class ReviewNotifier extends Notifier<ReviewState> {
       seen += count;
       sessionIndex = i;
     }
-    // 校验后如有项被移除，把修正后的快照写回（不丢剩余断点）。
+    // ② 暂停恢复标题退化修复：读出断点里存的进会话时标题；
+    // 旧断点（无该字段）为 null，恢复时回退到现行推导。
+    final savedScopeRaw =
+        saved.perQuestionState[kResumeScopeLabelKey]?['scopeLabel'];
+    final savedScopeLabel = savedScopeRaw is String &&
+            savedScopeRaw.isNotEmpty
+        ? savedScopeRaw
+        : null;
+    // 校验后如有项被移除，把修正后的快照写回（不丢剩余断点；
+    // ②：重写时把 scope 一并带回，否则修正一次就丢了标题）。
     if (removedAny) {
-      await _persistSession(sessionQuestions, sessionIndex, sessionId, mode);
+      await _persistSession(
+        sessionQuestions,
+        sessionIndex,
+        sessionId,
+        mode,
+        scopeLabel: savedScopeLabel,
+      );
     }
     return ResumeInfo(
       sessionQuestions: sessionQuestions,
       sessionIndex: sessionIndex,
       sessionId: sessionId,
       mode: mode,
+      scopeLabel: savedScopeLabel,
     );
   }
 
@@ -1504,12 +1533,15 @@ class ReviewNotifier extends Notifier<ReviewState> {
   }
 
   /// 把当前会话快照写进 review_state（M3-10 轻量持久化）。
+  /// ②：[scopeLabel] 为进会话时的范围标题（不传时不写，旧行为兼容）；
+  /// 存在 perQuestionState 的保留键下，不另加 schema 列。
   Future<void> _persistSession(
     List<SessionQuestionState> questions,
     int index,
     String sessionId,
-    String mode,
-  ) async {
+    String mode, {
+    String? scopeLabel,
+  }) async {
     final repo = _repo;
     final queue = <ReviewQueueItem>[];
     var position = 0;
@@ -1541,6 +1573,10 @@ class ReviewNotifier extends Notifier<ReviewState> {
     }
     final perQuestion = {
       for (final sq in questions) sq.questionId: sq.toJson(),
+      // ②：范围标题随断点持久化（保留键，不占题位；校验时按题 id
+      // 查 perQuestionState，不会把它当成一道题）。
+      if (scopeLabel != null)
+        kResumeScopeLabelKey: {'scopeLabel': scopeLabel},
     };
     final skips = {
       for (final sq in questions)
@@ -1563,6 +1599,8 @@ class ReviewNotifier extends Notifier<ReviewState> {
       state.sessionIndex,
       state.sessionId!,
       state.sessionMode!,
+      // ②：暂停 / 会话内进度保存时，把当前范围标题一起存进断点。
+      scopeLabel: state.scopeLabel,
     );
   }
 
@@ -1614,7 +1652,10 @@ class ReviewNotifier extends Notifier<ReviewState> {
         sessionId: r.sessionId,
         mode: r.mode,
         startIndex: r.sessionIndex,
-        scopeLabel: state.scopeLabelForSession(r.sessionQuestions),
+        // ②：断点里存了进会话时的标题就优先用它（组级“学科 · 错因”
+        // 不再退化）；旧断点无该字段时回退到现行队列推导。
+        scopeLabel: r.scopeLabel ??
+            state.scopeLabelForSession(r.sessionQuestions),
       );
       // P3 入口 2：恢复后小结须完整——_enterSession 把小结计数清零，
       // 已核对过的题（checkSubmitted，correct/stage 已随断点持久化）

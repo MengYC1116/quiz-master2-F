@@ -402,6 +402,34 @@ void main() {
     expect(ids, isNot(contains('q3')));
   });
 
+  // P4 深链路（D 项，方案 b）：只带文件夹、不带学科进来时，
+  // 首读按文件夹反查补学科（stateWithConditions 同款规则），
+  // 落到该文件夹的列表；文件夹不存在时丢 folderId、回书架。
+  test('初始落点：只带文件夹进列表，首读反查补学科', () async {
+    final (_, _, c) = await _setUp(
+      initial: const WrongbookInitial(filterFolderId: 'f1'),
+    );
+    addTearDown(c.dispose);
+    final s = c.read(wrongbookProvider);
+    expect(s.view, WrongbookView.list);
+    expect(s.subjectId, 'math');
+    expect(s.folderId, 'f1');
+    final ids = s.filteredAll().map((q) => q.id).toSet();
+    expect(ids, containsAll(['q1', 'q2']));
+    expect(ids, isNot(contains('q3')));
+  });
+
+  test('初始落点：只带不存在的文件夹进列表，丢文件夹、回书架', () async {
+    final (_, _, c) = await _setUp(
+      initial: const WrongbookInitial(filterFolderId: 'fGone'),
+    );
+    addTearDown(c.dispose);
+    final s = c.read(wrongbookProvider);
+    expect(s.view, WrongbookView.shelf);
+    expect(s.subjectId, isNull);
+    expect(s.folderId, isNull);
+  });
+
   // FSRS 全量迁移包 4：默认隐藏取消——错因全部已解决的题（q2）
   // 默认也显示；归档 / 未整理仍不进列表。旧测试「已掌握默认隐藏，
   // 筛已解决才出现」随行为删除而重写，见下方 FSRS 筛选组。

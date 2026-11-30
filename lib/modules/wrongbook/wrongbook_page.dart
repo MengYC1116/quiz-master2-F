@@ -247,6 +247,11 @@ class _WrongbookViewState extends ConsumerState<_WrongbookView> {
   /// 后都复位；文案里的 N 始终取当前已选数。
   bool _deleteArmed = false;
 
+  /// SR3-18：搜索态拖拽调顺序被拒时弹一次提示的去重标志——同一次
+  /// 拖拽里缝隙 onWillAccept 可能多次触发，只弹一次；每次拖拽开始
+  /// 与结束时复位，下次拖拽被拒可再弹。
+  bool _searchReorderToastShown = false;
+
   /// 进入导出模式：与批量模式互斥——进导出模式时退出批量模式
   ///（批量勾选一并清空，与“退出批量”同款语义）；导出已选保留。
   /// P3：加题选择（reviewSelected）与批量选择同进同出，一并清空。

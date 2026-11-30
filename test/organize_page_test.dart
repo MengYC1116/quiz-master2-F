@@ -11,6 +11,7 @@ import 'package:quiz_master2/data/database.dart';
 import 'package:quiz_master2/data/repository.dart';
 import 'package:quiz_master2/data/review_scheduler.dart';
 import 'package:quiz_master2/models/models.dart';
+import 'package:quiz_master2/modules/ocr/option_labels_editor.dart';
 import 'package:quiz_master2/modules/organize/organize_page.dart';
 import 'package:quiz_master2/services/glm_ocr_client.dart';
 import 'package:quiz_master2/theme/app_theme.dart';
@@ -31,7 +32,9 @@ Question q(
   List<String>? optionLabels,
   String? correctOption,
   String? answer,
+  String? explanation,
   String? ocrRaw,
+  bool answerPendingRecheck = false,
 }) => Question(
   id: id,
   title: title,
@@ -46,7 +49,9 @@ Question q(
   optionLabels: optionLabels,
   correctOption: correctOption,
   answer: answer,
+  explanation: explanation,
   ocrRaw: ocrRaw,
+  answerPendingRecheck: answerPendingRecheck,
 );
 
 class FakeOrganizeRepo extends QuestionRepository {
@@ -320,6 +325,58 @@ class FailingSaveRepo extends FakeOrganizeRepo {
     return super.save(question);
   }
 }
+
+/// A 项：模拟生产数据层 P11 规则的 Fake——带重确认信号保存时清除
+/// 待核对标记（`_applyOptionLabelChangeRules` 的行为，数据层另有单测
+/// 覆盖；这里只验证整理页保存时确实带上了信号、标记随之清除）。
+class _P11FakeRepo extends FakeOrganizeRepo {
+  _P11FakeRepo(FakeOrganizeRepo base)
+    : super(
+        questions: base.questions,
+        folderList: base.folderList,
+        examList: base.examList,
+        kpList: base.kpList,
+        tagList: base.tagList,
+        subjectsValue: base.subjectsValue,
+      );
+
+  @override
+  Future<void> save(Question question, {SaveToken? token}) async {
+    final q = question.answerReconfirmed
+        ? question.copyWith(answerPendingRecheck: false)
+        : question;
+    return super.save(q);
+  }
+}
+
+/// A 项：单道多选题，库里已挂待核对标记、旧答案已清（P11 置位后状态）。
+FakeOrganizeRepo _pendingRepo() => FakeOrganizeRepo(
+  questions: [
+    q(
+      'q1',
+      '多选待核对',
+      questionType: 'choice_multi',
+      optionLabels: const ['A', 'B', 'C', 'D'],
+      answerPendingRecheck: true,
+    ),
+  ],
+  folderList: const [Folder(id: 'f1', name: '试卷', subjectId: 'math')],
+);
+
+/// A 项：单道多选题，旧答案在库里、标签尚未改动（改标签后进待核对态）。
+FakeOrganizeRepo _labelChangedRepo() => FakeOrganizeRepo(
+  questions: [
+    q(
+      'q1',
+      '多选改标签',
+      questionType: 'choice_multi',
+      optionLabels: const ['A', 'B', 'C', 'D'],
+      answer: 'AB',
+      explanation: '解析',
+    ),
+  ],
+  folderList: const [Folder(id: 'f1', name: '试卷', subjectId: 'math')],
+);
 
 void main() {
   group('整理工作台正常态', () {
@@ -1533,6 +1590,279 @@ void main() {
         isTrue,
       );
       expect(answerField(), findsNothing);
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  // A 项：保存时拦截（待核对态直接保存弹一次确认）
+  // -------------------------------------------------------------------------
+  group('A 项：保存时拦截（待核对态）', () {
+    Future<void> openAnswers(WidgetTester tester) async {
+      await tester.ensureVisible(find.text('答案 · 解析 · 笔记（可选）'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('答案 · 解析 · 笔记（可选）'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('标记已置位：直接保存弹确认，取消则不保存', (tester) async {
+      final repo = _P11FakeRepo(_pendingRepo());
+      await pumpOrganize(tester, repo: repo);
+      await openAnswers(tester);
+      expect(
+        find.text('标准答案待重新核对：请在答案区重新填写或确认，保存后清除该标记。'),
+        findsOneWidget,
+      );
+      await tester.ensureVisible(find.text('保存草稿'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('保存草稿'));
+      await tester.pumpAndSettle();
+      // 拦截出现：确认框弹出，本次还没写库。
+      expect(find.text('标准答案待重新核对'), findsOneWidget);
+      expect(
+        find.text('直接保存将清空旧答案。确认当前答案仍有效，并按当前内容保存吗？'),
+        findsOneWidget,
+      );
+      expect(repo.saved.where((x) => x.id == 'q1'), isEmpty);
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+      expect(find.text('标准答案待重新核对'), findsNothing);
+      expect(repo.saved.where((x) => x.id == 'q1'), isEmpty);
+      expect(find.text('草稿已保存'), findsNothing);
+    });
+
+    testWidgets('标记已置位：确认后保存并清标记', (tester) async {
+      final repo = _P11FakeRepo(_pendingRepo());
+      await pumpOrganize(tester, repo: repo);
+      await tester.ensureVisible(find.text('保存草稿'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('保存草稿'));
+      await tester.pumpAndSettle();
+      expect(find.text('标准答案待重新核对'), findsOneWidget);
+      await tester.tap(find.text('确认保存'));
+      await tester.pumpAndSettle();
+      expect(find.text('草稿已保存'), findsOneWidget);
+      final saves = repo.saved.where((x) => x.id == 'q1').toList();
+      expect(saves, hasLength(1));
+      // 确认即重确认信号，标记随保存清除。
+      expect(saves.last.answerReconfirmed, isTrue);
+      expect(saves.last.answerPendingRecheck, isFalse);
+    });
+
+    testWidgets('标记已置位：确认保存后再次保存不再弹', (tester) async {
+      final repo = _P11FakeRepo(_pendingRepo());
+      await pumpOrganize(tester, repo: repo);
+      await tester.ensureVisible(find.text('保存草稿'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('保存草稿'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('确认保存'));
+      await tester.pumpAndSettle();
+      expect(find.text('草稿已保存'), findsOneWidget);
+      // 标记已清：第二次直接保存不再拦截。
+      await tester.tap(find.text('保存草稿'));
+      await tester.pumpAndSettle();
+      expect(find.text('标准答案待重新核对'), findsNothing);
+      expect(repo.saved.where((x) => x.id == 'q1'), hasLength(2));
+    });
+
+    testWidgets('改标签未确认：直接保存弹确认，确认后带信号保存', (tester) async {
+      final repo = _P11FakeRepo(_labelChangedRepo());
+      await pumpOrganize(tester, repo: repo);
+      await openAnswers(tester);
+      await tester.ensureVisible(find.byTooltip('删除选项 D'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('删除选项 D'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('选项标签已改：旧答案与解析待重新核对'), findsOneWidget);
+      await tester.ensureVisible(find.text('保存草稿'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('保存草稿'));
+      await tester.pumpAndSettle();
+      // 拦截出现：这次保存本身会清空旧答案，先问一句。
+      expect(find.text('标准答案待重新核对'), findsOneWidget);
+      expect(repo.saved.where((x) => x.id == 'q1'), isEmpty);
+      await tester.tap(find.text('确认保存'));
+      await tester.pumpAndSettle();
+      expect(find.text('草稿已保存'), findsOneWidget);
+      final saves = repo.saved.where((x) => x.id == 'q1').toList();
+      expect(saves, hasLength(1));
+      expect(saves.last.optionLabels, ['A', 'B', 'C']);
+      expect(saves.last.answerReconfirmed, isTrue);
+      expect(saves.last.answerPendingRecheck, isFalse);
+    });
+
+    testWidgets('改标签后已勾确认：直接保存不再弹', (tester) async {
+      final repo = _P11FakeRepo(_labelChangedRepo());
+      await pumpOrganize(tester, repo: repo);
+      await openAnswers(tester);
+      await tester.ensureVisible(find.byTooltip('删除选项 D'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('删除选项 D'));
+      await tester.pumpAndSettle();
+      expect(find.text('确认此答案和解析仍有效'), findsOneWidget);
+      final row = find.ancestor(
+        of: find.text('确认此答案和解析仍有效'),
+        matching: find.byType(Row),
+      );
+      await tester.tap(
+        find.descendant(of: row, matching: find.byType(Checkbox)),
+      );
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('保存草稿'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('保存草稿'));
+      await tester.pumpAndSettle();
+      // 已确认过：不弹确认框，直接保存。
+      expect(find.text('标准答案待重新核对'), findsNothing);
+      expect(find.text('草稿已保存'), findsOneWidget);
+      final saves = repo.saved.where((x) => x.id == 'q1').toList();
+      expect(saves, hasLength(1));
+      expect(saves.last.answerReconfirmed, isTrue);
+    });
+  });
+
+  group('A 项跟进：另外两条保存路径同样拦截', () {
+    Future<void> openAnswers(WidgetTester tester) async {
+      await tester.ensureVisible(find.text('答案 · 解析 · 笔记（可选）'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('答案 · 解析 · 笔记（可选）'));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> selectFolder(WidgetTester tester) async {
+      await tester.ensureVisible(find.text('试卷').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('试卷').first);
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> tickReconfirm(WidgetTester tester) async {
+      await tester.ensureVisible(find.byTooltip('删除选项 D'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('删除选项 D'));
+      await tester.pumpAndSettle();
+      expect(find.text('确认此答案和解析仍有效'), findsOneWidget);
+      final row = find.ancestor(
+        of: find.text('确认此答案和解析仍有效'),
+        matching: find.byType(Row),
+      );
+      await tester.tap(
+        find.descendant(of: row, matching: find.byType(Checkbox)),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    /// 编辑器 onConfirm 目前在整理页界面上触发不到（REV5 已无确认按钮，
+    /// 即时保存只在详情页开），这里直接调回调验证接线。
+    Future<void> invokeEditorConfirm(WidgetTester tester) async {
+      final editor =
+          tester.widget<AnswerOptionEditor>(find.byType(AnswerOptionEditor));
+      // onConfirm 在 typedef 里是 void 返回：直接调用即触发回调里的异步
+      // 拦截流程，随后 pump 让对话框出现。
+      editor.onConfirm(
+        labels: const ['A', 'B', 'C', 'D'],
+        correctOption: null,
+        answerReconfirmed: false,
+        confirmLabels: false,
+      );
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> tapConfirmOrganize(WidgetTester tester) async {
+      await tester.ensureVisible(find.text('确认整理，去下一道'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('确认整理，去下一道'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('确认整理：标记已置位时先弹确认，取消不保存', (tester) async {
+      final repo = _P11FakeRepo(_pendingRepo());
+      await pumpOrganize(tester, repo: repo);
+      await selectFolder(tester);
+      await tapConfirmOrganize(tester);
+      expect(find.text('标准答案待重新核对'), findsOneWidget);
+      expect(
+        find.text('直接保存将清空旧答案。确认当前答案仍有效，并按当前内容保存吗？'),
+        findsOneWidget,
+      );
+      expect(repo.saved.where((x) => x.id == 'q1'), isEmpty);
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+      expect(find.text('标准答案待重新核对'), findsNothing);
+      expect(repo.saved.where((x) => x.id == 'q1'), isEmpty);
+    });
+
+    testWidgets('确认整理：确认后保存并清标记、题归档', (tester) async {
+      final repo = _P11FakeRepo(_pendingRepo());
+      await pumpOrganize(tester, repo: repo);
+      await selectFolder(tester);
+      await tapConfirmOrganize(tester);
+      expect(find.text('标准答案待重新核对'), findsOneWidget);
+      await tester.tap(find.text('确认保存'));
+      await tester.pumpAndSettle();
+      final saves = repo.saved.where((x) => x.id == 'q1').toList();
+      expect(saves, hasLength(1));
+      expect(saves.last.isOrganized, isTrue);
+      expect(saves.last.answerReconfirmed, isTrue);
+      expect(saves.last.answerPendingRecheck, isFalse);
+      expect(find.textContaining('都确认整理并归档到错题本了'), findsOneWidget);
+    });
+
+    testWidgets('确认整理：改标签后已勾确认，不再弹', (tester) async {
+      final repo = _P11FakeRepo(_labelChangedRepo());
+      await pumpOrganize(tester, repo: repo);
+      // 先选文件夹：打开答案区后手风琴只开答案区、文件夹区收起，
+      // 「试卷」不在树上，须在默认展开时先选好。
+      await selectFolder(tester);
+      await openAnswers(tester);
+      await tickReconfirm(tester);
+      await tapConfirmOrganize(tester);
+      expect(find.text('标准答案待重新核对'), findsNothing);
+      final saves = repo.saved.where((x) => x.id == 'q1').toList();
+      expect(saves, hasLength(1));
+      expect(saves.last.isOrganized, isTrue);
+      expect(saves.last.answerReconfirmed, isTrue);
+    });
+
+    testWidgets('编辑器确认：标记已置位时先弹确认，取消不保存', (tester) async {
+      final repo = _P11FakeRepo(_pendingRepo());
+      await pumpOrganize(tester, repo: repo);
+      await openAnswers(tester);
+      await invokeEditorConfirm(tester);
+      expect(find.text('标准答案待重新核对'), findsOneWidget);
+      expect(repo.saved.where((x) => x.id == 'q1'), isEmpty);
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+      expect(find.text('标准答案待重新核对'), findsNothing);
+      expect(repo.saved.where((x) => x.id == 'q1'), isEmpty);
+    });
+
+    testWidgets('编辑器确认：确认后保存并清标记', (tester) async {
+      final repo = _P11FakeRepo(_pendingRepo());
+      await pumpOrganize(tester, repo: repo);
+      await openAnswers(tester);
+      await invokeEditorConfirm(tester);
+      expect(find.text('标准答案待重新核对'), findsOneWidget);
+      await tester.tap(find.text('确认保存'));
+      await tester.pumpAndSettle();
+      expect(find.text('选项已确认，可客观判分'), findsOneWidget);
+      final saves = repo.saved.where((x) => x.id == 'q1').toList();
+      expect(saves, hasLength(1));
+      expect(saves.last.answerReconfirmed, isTrue);
+      expect(saves.last.answerPendingRecheck, isFalse);
+    });
+
+    testWidgets('编辑器确认：改标签后已勾确认，不再弹', (tester) async {
+      final repo = _P11FakeRepo(_labelChangedRepo());
+      await pumpOrganize(tester, repo: repo);
+      await openAnswers(tester);
+      await tickReconfirm(tester);
+      await invokeEditorConfirm(tester);
+      expect(find.text('标准答案待重新核对'), findsNothing);
+      expect(find.text('选项已确认，可客观判分'), findsOneWidget);
+      final saves = repo.saved.where((x) => x.id == 'q1').toList();
+      expect(saves, hasLength(1));
+      expect(saves.last.answerReconfirmed, isTrue);
     });
   });
 }

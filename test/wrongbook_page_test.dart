@@ -1732,9 +1732,10 @@ void main() {
       expect(find.text('数学 · 错题本'), findsOneWidget);
     });
 
-    testWidgets('P4：只有文件夹、无学科的空列表：页头说“← 书架”、空态说“返回书架”', (tester) async {
-      // 详情页“打开列表 ›”深链路只带文件夹、不带学科：列表 subjectId
-      // 为空，实际回书架；标签须跟去向走，不说“← 目录 / 返回目录”。
+    testWidgets('P4：只有文件夹、无学科的深链路：首读反查补学科，标题“学科 · 文件夹”、页头说“← 目录”', (tester) async {
+      // 详情页“打开列表 ›”深链路只带文件夹、不带学科：首读按文件夹
+      // 反查出学科（stateWithConditions 同款规则），标题显示
+      // “数学 · 空文件夹”；有学科 → 页头标签跟 P4 已定方案走目录。
       final repo = FakeWrongbookRepo(
         questions: [
           wbq(
@@ -1751,15 +1752,41 @@ void main() {
         counts: const {'math': (0, 0, 0)},
       );
       await pumpWrongbook(tester, repo: repo, folderId: 'fEmpty');
-      expect(find.text('空文件夹'), findsOneWidget);
+      expect(find.text('数学 · 空文件夹'), findsOneWidget);
+      expect(find.text('空文件夹'), findsNothing);
       expect(find.text('这个文件夹还是空的'), findsOneWidget);
-      expect(find.text('← 书架'), findsOneWidget);
-      expect(find.text('← 目录'), findsNothing);
-      expect(find.text('返回书架'), findsOneWidget);
-      expect(find.text('返回目录'), findsNothing);
-      await tester.tap(find.text('返回书架'));
+      expect(find.text('← 目录'), findsOneWidget);
+      expect(find.text('← 书架'), findsNothing);
+      expect(find.text('返回目录'), findsOneWidget);
+      expect(find.text('返回书架'), findsNothing);
+      await tester.tap(find.text('返回目录'));
+      await tester.pumpAndSettle();
+      expect(find.text('数学 · 错题本'), findsOneWidget);
+    });
+
+    testWidgets('P4：深链路文件夹不存在：丢文件夹、回书架', (tester) async {
+      // 文件夹已被删：反查不到，folderId 丢弃、视图回书架，
+      // 不带失效 id 进列表。
+      final repo = FakeWrongbookRepo(
+        questions: [
+          wbq(
+            'q1',
+            '函数极限',
+            folderIds: const ['f1'],
+            errorTypes: const ['概念不清'],
+          ),
+        ],
+        folderList: const [
+          Folder(id: 'f1', name: '试卷', subjectId: 'math', sortOrder: 0),
+        ],
+        counts: const {'math': (0, 0, 0)},
+      );
+      await pumpWrongbook(tester, repo: repo, folderId: 'fGone');
       await tester.pumpAndSettle();
       expect(find.text('错 题 本'), findsWidgets);
+      expect(find.text('这个文件夹还是空的'), findsNothing);
+      expect(find.text('← 目录'), findsNothing);
+      expect(find.text('← 书架'), findsNothing);
     });
 
     testWidgets('D-32：文件夹为空且双入口接通：显示“去收集 / 去整理”双按钮，点后走对应回调', (tester) async {
@@ -2686,17 +2713,26 @@ void main() {
       expect(repo.savedFolders, isEmpty);
     });
 
-    testWidgets('SR3-18 搜索文件夹时显示“不能调顺序”提示，清空后消失', (tester) async {
+    testWidgets('SR3-18 搜索态拖拽调顺序被拒时弹一次提示，常驻文案已删', (tester) async {
+      // 搜“卷”只剩 试卷 可见（平时作业被滤掉）。搜索态下拖“试卷”
+      // 到顶层缝隙（gap 6：全部题目 0 / 顶层 gap0 1 / 试卷行 2 /
+      // 子缝隙 3 / 子行“期中试卷” 4 / 子缝隙 5 / 顶层 gap1 6）被拒：
+      // 拒收的那一刻弹一次提示，顺序不变；搜索态下不拖时没有任何
+      // 常驻文案（§3-③：灰色说明小字保持删除）。
       final repo = threeSubjectRepo();
       await pumpWrongbook(tester, repo: repo, initialSubjectId: 'math');
       await openMathDirectory(tester);
-      expect(find.text('搜索时不能调顺序，先清空搜索'), findsNothing);
       await tester.enterText(find.byType(TextField).first, '卷');
       await tester.pumpAndSettle();
-      expect(find.text('搜索时不能调顺序，先清空搜索'), findsOneWidget);
-      await tester.enterText(find.byType(TextField).first, '');
-      await tester.pumpAndSettle();
+      expect(find.text('平时作业'), findsNothing);
       expect(find.text('搜索时不能调顺序，先清空搜索'), findsNothing);
+      await dragFolder(tester, '试卷', 6);
+      expect(find.text('搜索时不能调顺序，先清空搜索'), findsOneWidget);
+      expect(repo.savedFolders, isEmpty);
+      // 再拖一次被拒：提示仍只出现一次，不叠加。
+      await dragFolder(tester, '试卷', 6);
+      expect(find.text('搜索时不能调顺序，先清空搜索'), findsOneWidget);
+      expect(repo.savedFolders, isEmpty);
     });
 
     testWidgets('SR-P2-44 换科/换文件夹时搜索与筛选清零', (tester) async {

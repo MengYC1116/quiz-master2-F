@@ -43,23 +43,6 @@ extension _WrongbookDirectoryBuild on _WrongbookViewState {
           ),
           SizedBox(height: 14 * scale),
           _buildDirectoryTools(),
-          // SR3-18：搜索有关键词时缝隙一律拒收（SR2-28）却零反馈，
-          // 易被当成拖拽坏了——搜索态直接在工具条下写明，静态常驻；
-          // 不改拖拽结构，不改拒收行为。
-          // 2026-11-27 GPT 评审后跟进（§3-③）：恢复本句短提示，
-          // 只在搜索态（kw 非空）显示，清空搜索即消失。
-          if (kw.isNotEmpty)
-            Padding(
-              padding: EdgeInsets.only(top: 8 * scale),
-              child: Text(
-                '搜索时不能调顺序，先清空搜索',
-                style: TextStyle(
-                  fontSize: 12.5,
-                  color: DesignTokens.of(Theme.of(context).brightness)
-                      .muted,
-                ),
-              ),
-            ),
           if (_s.selectingMove) _buildMoveSelBar(),
           SizedBox(height: 12 * scale),
           _openBookFrame(
@@ -289,13 +272,21 @@ extension _WrongbookDirectoryBuild on _WrongbookViewState {
   /// SR2-28：文件夹搜索开着时缝隙下标按过滤后的可见列表算，
   /// `_reorderFolder` 却按全量列表解释，落点与所见不符——搜索有
   /// 关键词时缝隙一律拒收（拖到行上移进去仍可用），先搜后拖不移错。
+  /// SR3-18：拒收时零反馈易被当成拖拽坏了——被拒的那一刻弹一次
+  /// SnackBar（“搜索时不能调顺序，先清空搜索”），不恢复常驻文案。
   Widget _buildGapTarget(String? parentId, int index) {
     final scale = qmScaleOf(context);
     final palette = DesignTokens.of(Theme.of(context).brightness);
     final key = 'gap:${parentId ?? 'top'}:$index';
     return DragTarget<Folder>(
       onWillAcceptWithDetails: (d) {
-        if (_sr.folderSearch.trim().isNotEmpty) return false;
+        if (_sr.folderSearch.trim().isNotEmpty) {
+          if (!_searchReorderToastShown) {
+            _searchReorderToastShown = true;
+            _snack('搜索时不能调顺序，先清空搜索');
+          }
+          return false;
+        }
         final dragged = d.data;
         if (dragged.parentId != parentId) return false;
         _n.update((st) => st.copyWith(dragOverKey: key));
@@ -464,11 +455,17 @@ extension _WrongbookDirectoryBuild on _WrongbookViewState {
           ),
           Draggable<Folder>(
             data: f,
-            onDragStarted: () =>
-                _n.update((st) => st.copyWith(draggingId: f.id)),
-            onDragEnd: (_) => _n.update(
-              (st) => st.copyWith(draggingId: null, dragOverKey: null),
-            ),
+            onDragStarted: () {
+              // SR3-18：新一次拖拽开始，搜索态拒收提示可再弹一次。
+              _searchReorderToastShown = false;
+              _n.update((st) => st.copyWith(draggingId: f.id));
+            },
+            onDragEnd: (_) {
+              _searchReorderToastShown = false;
+              _n.update(
+                (st) => st.copyWith(draggingId: null, dragOverKey: null),
+              );
+            },
             feedback: Material(
               elevation: 4,
               borderRadius: BorderRadius.circular(8 * scale),

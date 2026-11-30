@@ -651,6 +651,115 @@ void main() {
       expect(s.currentSessionQuestion.questionId, 'q2');
     });
 
+    test('② 组会话暂停/恢复标题不变：不退化为“数学这一科”', () async {
+      final repo = _reviewRepo();
+      final container = _container(repo);
+      final notifier = container.read(reviewProvider.notifier);
+      await _seedDueCards(container, ['q1', 'q2']);
+      await notifier.load();
+      final group = container
+          .read(reviewProvider)
+          .groups
+          .firstWhere(
+            (g) => g.subjectId == 'math' && g.cause == '计算错误',
+          );
+      await notifier.startSession(fromGroup: group);
+      var s = container.read(reviewProvider);
+      expect(s.inSession, isTrue);
+      expect(s.scopeLabel, '数学 · 计算错误');
+      // 题内快照是全部错因（方法不会 + 计算错误）：旧恢复推导会
+      // 按错因并集退化为「数学这一科」，此处应保持组级标题。
+      expect(s.currentSessionQuestion.causes, ['方法不会', '计算错误']);
+      await notifier.pauseSession();
+      // 断点里存了进会话时的标题。
+      expect(
+        repo.savedState!.perQuestionState[kResumeScopeLabelKey],
+        {'scopeLabel': '数学 · 计算错误'},
+      );
+      // 模拟重启：新容器重读断点再恢复。
+      final container2 = _container(repo);
+      final notifier2 = container2.read(reviewProvider.notifier);
+      await notifier2.load();
+      final s2 = container2.read(reviewProvider);
+      expect(s2.resume, isNotNull);
+      expect(s2.resume!.scopeLabel, '数学 · 计算错误');
+      await notifier2.startSession(resume: true);
+      s = container2.read(reviewProvider);
+      expect(s.inSession, isTrue);
+      expect(s.scopeLabel, '数学 · 计算错误');
+    });
+
+    test('② 过滤会话暂停/恢复标题不变：错因筛选文案不被改写', () async {
+      final repo = _reviewRepo();
+      final container = _container(repo);
+      final notifier = container.read(reviewProvider.notifier);
+      await _seedDueCards(container, ['q1', 'q2']);
+      await notifier.load();
+      // 只按错因筛选（不选学科）：标题是「错因「概念不清」」。
+      notifier.setCauseFilter('概念不清');
+      await notifier.startSession();
+      var s = container.read(reviewProvider);
+      expect(s.inSession, isTrue);
+      expect(s.sessionQuestions.map((e) => e.questionId).toList(), ['q1']);
+      expect(s.scopeLabel, '错因「概念不清」');
+      await notifier.pauseSession();
+      // 模拟重启：新容器重读断点再恢复。旧恢复推导会按队列学科
+      // 改写成「数学 · 概念不清」，此处应保持过滤文案。
+      final container2 = _container(repo);
+      final notifier2 = container2.read(reviewProvider.notifier);
+      await notifier2.load();
+      await notifier2.startSession(resume: true);
+      s = container2.read(reviewProvider);
+      expect(s.inSession, isTrue);
+      expect(s.scopeLabel, '错因「概念不清」');
+    });
+
+    test('② 旧断点兼容回退：无 scope 字段时按现行推导恢复', () async {
+      final repo = _reviewRepo();
+      final container = _container(repo);
+      final notifier = container.read(reviewProvider.notifier);
+      await _seedDueCards(container, ['q1', 'q2']);
+      await notifier.load();
+      final group = container
+          .read(reviewProvider)
+          .groups
+          .firstWhere(
+            (g) => g.subjectId == 'math' && g.cause == '计算错误',
+          );
+      await notifier.startSession(fromGroup: group);
+      expect(
+        container.read(reviewProvider).scopeLabel,
+        '数学 · 计算错误',
+      );
+      await notifier.pauseSession();
+      // 模拟旧断点：把 scope 保留键从已存快照里去掉（其余不动）。
+      final saved = repo.savedState!;
+      repo.savedState = ReviewSessionState(
+        queue: saved.queue,
+        position: saved.position,
+        updatedAt: DateTime.now(),
+        sessionId: saved.sessionId,
+        mode: saved.mode,
+        skips: saved.skips,
+        perQuestionState: {
+          for (final e in saved.perQuestionState.entries)
+            if (e.key != kResumeScopeLabelKey) e.key: e.value,
+        },
+      );
+      // 模拟重启：新容器重读旧断点再恢复，按现行推导回退
+      //（单学科、多错因 →「数学这一科」），不断点、不炸会话。
+      final container2 = _container(repo);
+      final notifier2 = container2.read(reviewProvider.notifier);
+      await notifier2.load();
+      final s2 = container2.read(reviewProvider);
+      expect(s2.resume, isNotNull);
+      expect(s2.resume!.scopeLabel, isNull);
+      await notifier2.startSession(resume: true);
+      final s = container2.read(reviewProvider);
+      expect(s.inSession, isTrue);
+      expect(s.scopeLabel, '数学这一科');
+    });
+
     test('崩溃窗口恢复：数据库已写、review_state 未更新时，按 attempts 行重建已提交态', () async {
       final repo = _reviewRepo();
       final container = _container(repo);
