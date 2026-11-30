@@ -484,6 +484,33 @@ void main() {
       expect(_leftoverExportDirs(tempRoot), isEmpty);
     });
 
+    test('分页自检失败：逐版失败原因换成用户文案，不透出技术细节', () async {
+      // 映射只认 StateError 前缀 '分页规划自检失败'，与真实抛点
+      // （paginate 内 / _planC 二次检查）无关；此处借字体加载注入
+      // 同款 StateError，只 pin 翻译边界，不 pin 抛点。
+      final service = PdfExportService(
+        source: _aSource(),
+        hasApiKey: () async => false,
+        fontBytesLoader: () async => throw StateError(
+          '分页规划自检失败：第 1 页题 1 段高 800.0 > 可用高 727.8',
+        ),
+        tempRoot: tempRoot,
+      );
+      final result = await service.generateVersions(
+        ids: ['q1', 'q2'],
+        excluded: const [],
+        filterText: '全部',
+        sortText: '默认',
+        versions: const ExportVersionSelection.practiceOnly(),
+      );
+      expect(result.practice!.succeeded, isFalse);
+      expect(result.practice!.result, isNull);
+      expect(result.practice!.error, kPaginationSelfCheckUserMessage);
+      expect(result.practice!.error, isNot(contains('分页规划自检失败')));
+      expect(result.practice!.error, isNot(contains('段高')));
+      expect(_leftoverExportDirs(tempRoot), isEmpty);
+    });
+
     test('key 状态读错时整单失败，不产生逐版结果', () async {
       final service = PdfExportService(
         source: _aSource(),

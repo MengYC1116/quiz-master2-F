@@ -376,7 +376,7 @@ class _CommandPaletteState extends State<CommandPalette> {
                 style: const TextStyle(fontSize: 17, color: Color(0xFF17233B)),
                 decoration: const InputDecoration(
                   border: InputBorder.none,
-                  hintText: '搜文件夹、标签、错因、知识点、试卷…',
+                  hintText: '搜我的查找、文件夹、错因、知识点、标签、试卷…',
                   hintStyle: TextStyle(color: hintGrey),
                   contentPadding: EdgeInsets.symmetric(vertical: 12),
                 ),

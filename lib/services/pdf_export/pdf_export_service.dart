@@ -49,6 +49,7 @@ import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:pdf/widgets.dart' as pw;
 
 import '../../modules/ocr/formula_crop.dart';
@@ -84,6 +85,22 @@ import 'text_pagination.dart';
 /// 注意：超时前未产生任何文件（落盘在回包之后才做），故“未产生文件”
 /// 为真，不是安慰文案。
 const Duration kPdfGenerationWatchdogTimeout = Duration(seconds: 60);
+
+/// 分页规划自检失败（D-183）时给用户的文案（两翻译边界共用：
+/// [PdfExportService] 的 `_userFacingMessage` 与 export_flow.dart
+/// 的 `_userMessage`）。
+///
+/// 自检失败是规划器内部错误：违规细节（页/题/高度）只记调试日志，
+/// 不向用户外露。用户侧唯一可行的操作是减少题数后重试（分页按题集
+/// 重算，减题可能绕开违规；对同一题集纯“请重试”必定再次失败）。
+const String kPaginationSelfCheckUserMessage =
+    'PDF 排版检查未通过，本次导出已中止，请减少题数后重试。';
+
+/// 是否为分页规划自检失败（D-183 抛点：text_pagination.dart
+/// `paginate` 内与 `_planC` 的二次检查，StateError
+/// '分页规划自检失败：…'）。
+bool isPaginationSelfCheckFailure(Object e) =>
+    e is StateError && e.message.startsWith('分页规划自检失败');
 
 /// 导出被取消（用户取消或调用方取消；不是失败，不留半截 PDF）。
 class ExportCancelledException implements Exception {
@@ -601,6 +618,12 @@ class PdfExportService {
     if (e is SnapshotIntegrityException) return e.message;
     if (e is SnapshotInfrastructureException) return 'PDF 生成失败，请重试。';
     if (e is ArgumentError) return e.message;
+    if (isPaginationSelfCheckFailure(e)) {
+      // D-183 自检失败：违规细节（页/题/高度，不含题目内容）只记
+      // 调试日志，不外露给用户；自检本身不动，仍整单失败。
+      debugPrint('PDF 导出：$e');
+      return kPaginationSelfCheckUserMessage;
+    }
     if (e is StateError) return e.message;
     return 'PDF 生成失败，请重试。';
   }

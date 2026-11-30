@@ -711,6 +711,10 @@ class ExportFlowController extends ChangeNotifier {
     if (e is ExportGuardRejectException) return e.message;
     if (e is RouteResolutionException) return e.message;
     if (e is ArgumentError) return e.message ?? '参数错误';
+    // 分页规划自检失败（D-183）：外层防御边界，与服务侧
+    // `_userFacingMessage` 同一映射；主路径已由服务侧记调试日志，
+    // 这里只换文案，不重复记日志。
+    if (isPaginationSelfCheckFailure(e)) return kPaginationSelfCheckUserMessage;
     if (e is StateError) return e.message;
     return fallback;
   }

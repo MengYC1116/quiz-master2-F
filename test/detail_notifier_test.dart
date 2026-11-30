@@ -593,38 +593,42 @@ void main() {
       expect(reviewDueLabel(s), '下次到期 ${local.month}月${local.day}日');
     });
 
-    test('下次到期月日取本地时区：UTC 23:30、本地已是次日 → 显示本地日期', () {
-      // 跟进⑦午夜边界：UTC 11 月 27 日 23:30，东八区本地已是 11 月 28 日。
-      final dueUtc = DateTime.utc(2026, 11, 27, 23, 30);
-      final local = dueUtc.toLocal();
-      final status = DetailReviewStatus(
+    test('下次到期月日取本地时区：本地午夜前后两道到期日分属两天', () {
+      // 跟进⑦午夜边界：到期日取本地 23:30 / 次日 00:30，换算成 UTC 存卡
+      // （b9_4 / review_page_test 同款做法），label 按本地日界翻天。
+      // 修前用固定 UTC 时刻（2026-11-27 23:30）+ `if (local.day !=
+      // dueUtc.day)` guard：本机 UTC 下 local 与 UTC 同日，guard 恒为
+      // 假，关键的 isNot 断言一次都不执行，且首个 expect 在 UTC 下对
+      // 修前行为（直接取 UTC 月日）也通过——等于没测到边界。
+      // 本地时刻构造不依赖本机时区：同一份测试在 UTC 与东八区都真
+      // 实跨过本地午夜，且全部断言无条件执行。
+      DetailReviewStatus statusAt(DateTime dueLocal) => DetailReviewStatus(
         inPool: true,
-        nextDueAt: dueUtc,
+        nextDueAt: dueLocal.toUtc(),
         formalCorrect: 0,
         formalWrong: 0,
       );
-      expect(reviewDueLabel(status), '下次到期 ${local.month}月${local.day}日');
-      // 跨日时绝不能显示 UTC 日期（修前行为）；同日时此断言退化为空。
-      if (local.day != dueUtc.day) {
-        expect(
-          reviewDueLabel(status),
-          isNot('下次到期 ${dueUtc.month}月${dueUtc.day}日'),
-        );
-      }
+      final before = statusAt(DateTime(2026, 11, 27, 23, 30));
+      final after = statusAt(DateTime(2026, 11, 28, 0, 30));
+      expect(reviewDueLabel(before), '下次到期 11月27日');
+      expect(reviewDueLabel(after), '下次到期 11月28日');
+      // 跨本地午夜 label 必须翻天：修前行为在东八区下两边都显示 27 日
+      //（after 的 UTC 日期仍是 27 日），此断言在东八区能抓出它。
+      expect(reviewDueLabel(before), isNot(reviewDueLabel(after)));
     });
 
-    test('下次到期月日取本地时区：本地与 UTC 同日 → 显示同一日期', () {
-      // 对照：UTC 06:00，绝大多数时区本地仍为同日。
-      final dueUtc = DateTime.utc(2026, 11, 27, 6);
-      final local = dueUtc.toLocal();
-      expect(local.day, dueUtc.day, reason: '本用例前提：本地与 UTC 同日');
+    test('下次到期月日取本地时区：本地正午 → 显示本地日期', () {
+      // 对照：到期日取本地正午换算成 UTC 存卡。修前用固定 UTC 06:00 +
+      // `expect(local.day, dueUtc.day)` 当前提，在 UTC-7 及更西时区
+      // 下前提本身就不成立（本地还是前一天）；本地时刻构造无此前提。
+      final due = DateTime(2026, 11, 27, 12, 0).toUtc();
       final s = DetailReviewStatus(
         inPool: true,
-        nextDueAt: dueUtc,
+        nextDueAt: due,
         formalCorrect: 0,
         formalWrong: 0,
       );
-      expect(reviewDueLabel(s), '下次到期 ${local.month}月${local.day}日');
+      expect(reviewDueLabel(s), '下次到期 11月27日');
     });
 
     test('正式对错按作答次数计：专项与未判分不计，他题不计', () async {

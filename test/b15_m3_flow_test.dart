@@ -469,6 +469,28 @@ void main() {
       expect(c.error, 'PDF 生成失败，请重试。');
     });
 
+    test('PDF 生成分页自检失败：不透出技术细节，给减题重试提示', () async {
+      // 外层防御边界：服务侧未转换就逃出来的同款 StateError
+      // （如直接调 generate() 的调用方），flow 侧同样换文案。
+      final c = fakeController(
+        generateError: StateError(
+          '分页规划自检失败：第 1 页题 1 段高 800.0 > 可用高 727.8',
+        ),
+      );
+      await c.start(
+        ids: const ['q1', 'q2'],
+        excluded: const [],
+        filterText: '全部题目',
+        sortText: '时间新→旧',
+        versions: const ExportVersionSelection.both(),
+        circledCount: 2,
+        fileNameFor: (v) => 'x${v.fileSuffix}.pdf',
+      );
+      expect(c.phase, ExportFlowPhase.failed);
+      expect(c.error, kPaginationSelfCheckUserMessage);
+      expect(c.error, isNot(contains('分页规划自检失败')));
+    });
+
     test('Word 生成未知异常：兜底说 Word 生成失败', () async {
       final c = ExportFlowController(
         computeInventory:
