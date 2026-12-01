@@ -294,9 +294,10 @@ void main() {
       expect(find.text('正式复习答对率'), findsOneWidget);
       expect(find.text('按作答次数计'), findsOneWidget);
       expect(find.text('按题数计'), findsOneWidget);
+      // E 包：答对率格的分母小字（“正式复习 N 次已判分…”）已删。
       expect(
         find.text('正式复习 10 次已判分，答对 4 次 · 客观答对率'),
-        findsOneWidget,
+        findsNothing,
       );
     });
 
@@ -308,7 +309,8 @@ void main() {
       );
       await pumpReport(tester, repo: repo);
       expect(find.text('—'), findsOneWidget);
-      expect(find.text('这段时间还没有已判分的正式复习作答'), findsOneWidget);
+      // E 包：无已判分时的分母小字已删。
+      expect(find.text('这段时间还没有已判分的正式复习作答'), findsNothing);
     });
 
     testWidgets('范围说明：本周 · 周一 ~ 今天', (tester) async {

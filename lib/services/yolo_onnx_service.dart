@@ -41,6 +41,13 @@ class DetectionResult {
 /// 模型文件缺失、加载失败、或图片文件不存在时返回 [DetectionResult]
 ///（usedFallback 为 true），不抛错、不回占位框、不卡住收集流程。
 /// `hasRealModel` 为真当且仅当第 1 层模型已成功加载。
+///
+/// 注意（P0-1，必须修批 F）：模型文件不在 git 仓库里（`.gitignore`
+/// 排除 `*.onnx`），仓库检出后默认不可用——自动切题依赖手动放置到
+/// `assets/models/question/` 的本地模型文件；缺失时检测走 fallback，
+/// 收集页首次失败时给一次明确提示（见 [modelMissingHint]）。
+/// 文档里的正式口径句（README / 代码地图）由 A 包会合时统一落，
+/// 本处只留代码级说明。
 class YoloOnnxService {
   YoloOnnxService({
     this.questionModelAsset = 'assets/models/question/yolo11s-question-v1.onnx',
@@ -75,6 +82,30 @@ class YoloOnnxService {
   /// 是否已加载真模型（只看第 1 层）。
   bool get hasRealModel => _loadOk;
 
+  /// 模型缺失提示（P0-1，必须修批 F）：模型文件不在 git 仓库里，
+  /// 仓库检出后默认不可用。首次检测失败且确认是模型缺失时，调用方
+  /// 用 [consumeModelMissingHint] 取一次提示（文案见 [modelMissingHint]），
+  /// 每会话只提示一次；之后再失败只走通用的“自动框不可用，请手动框选”。
+  static const String modelMissingHint =
+      '未找到本地模型文件，自动切题不可用，可手动框选；模型需手动放置到 assets/models/question/';
+
+  /// 模型文件是否缺失（最近一次加载尝试确认 asset 读不到）。
+  /// 成功加载后清掉；运行中补放模型文件后下次检测可恢复。
+  bool get modelMissing => _modelMissing;
+
+  /// 取一次模型缺失提示：仅当 [modelMissing] 为真且本会话尚未提示过
+  /// 时返回 true（调用方据此展示 [modelMissingHint]），其余情况返回 false。
+  bool consumeModelMissingHint() {
+    if (!_modelMissing || _modelMissingHintShown) return false;
+    _modelMissingHintShown = true;
+    return true;
+  }
+
+  /// 测试用：重置模型缺失提示的每会话一次标记。仅测试调用。
+  static void resetModelMissingHintForTest() {
+    _modelMissingHintShown = false;
+  }
+
   /// 测试用：重置模型加载状态（让下一个测试重新走 `_ensureLoaded`）。
   /// 模型缺失测试需要它：真实推理测试跑过后 `_loadOk` 已缓存为真，
   /// 不重置就测不到“模型缺失”的分支。仅测试调用。
@@ -82,6 +113,8 @@ class YoloOnnxService {
   static void resetLoadStateForTest() {
     _loadOk = false;
     _loadFuture = null;
+    _modelMissing = false;
+    _modelMissingHintShown = false;
     // SR2-73：计数与屏障一并复位，免得漏到下一个测试。
     _loadAttempts = 0;
     loadGateForTest = null;
@@ -102,6 +135,13 @@ class YoloOnnxService {
   // 重启才生效；现在失败不留任何“已尝试”标记，下次检测重新尝试加载，
   // 成功后由 `_loadOk` 缓存复用（该字段已删除，不再保留）。
   static bool _loadOk = false;
+
+  /// P0-1：最近一次加载尝试是否确认模型文件缺失（asset 读不到）。
+  /// 成功加载后清掉（见 [_loadOnce]）。
+  static bool _modelMissing = false;
+
+  /// P0-1：模型缺失提示本会话是否已给过（见 [consumeModelMissingHint]）。
+  static bool _modelMissingHintShown = false;
 
   /// 正在进行的加载（SR-P1-16）：并发检测共用一次加载，避免 38MB
   /// 模型被重复加载；加载失败后清空，下次检测重新尝试。
@@ -241,17 +281,29 @@ class YoloOnnxService {
       // `_ensureLoaded` 清掉 `_loadFuture`，下次检测重新加载。
       final gate = loadGateForTest;
       if (gate != null) await gate.future;
+      // P0-1：先读模型文件再初始化推理环境——asset 缺失（fresh clone
+      // 未手动放置模型）须与环境初始化失败区分开：读不到就记
+      // `_modelMissing`，供收集页首次失败时给一次明确提示；其余
+      // 加载失败（环境初始化、建会话）不记。读文件本身不依赖环境，
+      // 先后顺序调换不影响成功路径。
+      late final Uint8List questionBytes;
+      try {
+        questionBytes =
+            (await rootBundle.load(questionModelAsset)).buffer.asUint8List();
+      } catch (_) {
+        _modelMissing = true;
+        rethrow;
+      }
       if (!_envInitialized) {
         OrtEnv.instance.init();
         _envInitialized = true;
       }
-      final questionBytes = (await rootBundle.load(questionModelAsset)).buffer
-          .asUint8List();
       _questionSession = OrtSession.fromBuffer(
         questionBytes,
         OrtSessionOptions(),
       );
       _loadOk = true;
+      _modelMissing = false;
     } catch (_) {
       _loadOk = false;
       _questionSession = null;

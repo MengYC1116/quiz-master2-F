@@ -19,6 +19,24 @@ bool shouldFallbackAfterOpenFailureImpl(String dbPath) {
   }
 }
 
+/// P1-C2：只读探针读 `PRAGMA user_version`（不触发迁移/建表/删库）。
+/// 读不到（文件不存在/损坏/被占用）返回 null，绝不抛错。
+/// [DatabaseOpenException.fromCause] 与测试用。
+@visibleForTesting
+int? probeDatabaseUserVersionImpl(String dbPath) {
+  try {
+    final probe = sqlite3.sqlite3.open(dbPath, mode: sqlite3.OpenMode.readOnly);
+    try {
+      final rows = probe.select('PRAGMA user_version');
+      return rows.first['user_version'] as int;
+    } finally {
+      probe.close();
+    }
+  } catch (_) {
+    return null;
+  }
+}
+
 /// §2.2：删老库（v1）+ 建 v7 新库的唯一打开入口（§8.1 的测试工厂）：
 /// - 文件不存在 → 全新安装，直接建 v7 新库；
 /// - 文件是 v7（user_version == 7）→ 正常打开；
@@ -87,7 +105,19 @@ Future<QuizDatabase> openAtImpl(String dbPath) async {
   // 因此这里发一条 SELECT 1 强制建立连接。收尾验证发现：不加这句，
   // openAt 后直接 close 再用只读探针开文件会报 SQLITE_CANTOPEN（14），
   // test/b1_stage1_schema_test.dart 即因此失败。
-  await db.customSelect('SELECT 1').get();
+  // P1-C2：onBeforeOpen（链式迁移 2→8、回填、v7→v8 迁移、缺卡补建）
+  // 任一步失败都在这条首次查询里抛出来——包成 DatabaseOpenException
+  //（文案含“请用备份恢复，不要删库”，并注明 user_version 已是 8 时
+  // 旧版也打不开），原库文件一动不动；连接尽力关掉，不留锁给恢复用。
+  try {
+    await db.customSelect('SELECT 1').get();
+  } catch (e) {
+    try {
+      await db.close();
+    } catch (_) {}
+    if (e is DatabaseOpenException) rethrow;
+    throw DatabaseOpenException.fromCause(dbPath: dbPath, cause: e);
+  }
   return db;
 }
 

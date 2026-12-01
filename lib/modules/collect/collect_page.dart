@@ -76,6 +76,10 @@ class CollectPage extends StatefulWidget {
   /// 口径现由 `BadgeCounts.countPendingBox`（`lib/state/`）持有，
   /// 本页不再另存一份（Stage 4 角标收进 Provider 时移走）。
 
+  /// 测试用：重置无 OCR key 提示的每会话一次标记。仅测试调用。
+  static void resetNoOcrKeyHintForTest() =>
+      _CollectViewState.resetNoOcrKeyHintForTest();
+
   @override
   State<CollectPage> createState() => _CollectPageState();
 }
@@ -118,6 +122,30 @@ class _CollectView extends ConsumerStatefulWidget {
 class _CollectViewState extends ConsumerState<_CollectView> {
   CollectNotifier get _notifier => ref.read(collectProvider.notifier);
 
+  /// P1-B1：无 OCR key 提示每会话只给一次（静态标记，进收集页时查 key）。
+  static bool _noOcrKeyHintShown = false;
+
+  /// 测试用：重置无 OCR key 提示的每会话一次标记。仅测试调用。
+  static void resetNoOcrKeyHintForTest() => _noOcrKeyHintShown = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _hintNoOcrKeyOnce());
+  }
+
+  /// P1-B1：首次进入收集页且未设置 BigModel key 时轻提示一次——
+  /// 题目将无识别文字；只提示一次（每会话一次），不每题弹。
+  /// 有 key 时不提示；安全存储不可用时 `hasOcrApiKey` 返回 false，
+  /// 与“无 key”同按无 key 提示（测试环境亦然）。
+  Future<void> _hintNoOcrKeyOnce() async {
+    if (_noOcrKeyHintShown || !mounted) return;
+    final hasKey = await ref.read(repositoryProvider).hasOcrApiKey();
+    if (!mounted || hasKey || _noOcrKeyHintShown) return;
+    _noOcrKeyHintShown = true;
+    _snack('当前无 OCR key，题目将无识别文字，可在设置页填写 BigModel API Key');
+  }
+
   bool _picking = false;
   bool _noSubjectWarning = false;
   bool _hideErrorBanner = false;
@@ -128,8 +156,12 @@ class _CollectViewState extends ConsumerState<_CollectView> {
 
   void _snack(String message) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(message)));
+    // 先清掉在显的提示条再弹新的：ScaffoldMessenger 会把新条排队，
+    // 否则进页时的无 key 轻提示（P1-B1）会挡住随后 4 秒内的失败/成功
+    // 提示（如 SR-P2-22 的“拆题失败：切片写不进去”），用户看不到。
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.clearSnackBars();
+    messenger.showSnackBar(SnackBar(content: Text(message)));
   }
 
   Future<void> _pickFiles() async {

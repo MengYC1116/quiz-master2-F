@@ -400,6 +400,40 @@ void main() {
       }
     }, timeout: const Timeout(Duration(minutes: 5)));
 
+    test('P0-1：模型缺失时 modelMissing 为真，提示每会话只取一次', () async {
+      YoloOnnxService.resetLoadStateForTest();
+      final service = YoloOnnxService(
+        questionModelAsset: 'assets/models/question/does-not-exist.onnx',
+      );
+      final dir = await Directory.systemTemp.createTemp('yolo-nomodel-hint');
+      try {
+        final recorder = ui.PictureRecorder();
+        final canvas = ui.Canvas(recorder);
+        canvas.drawRect(
+          const ui.Rect.fromLTWH(0, 0, 100, 100),
+          ui.Paint()..color = const ui.Color(0xFFFFFFFF),
+        );
+        final img = await recorder.endRecording().toImage(100, 100);
+        final png = await img.toByteData(format: ui.ImageByteFormat.png);
+        img.dispose();
+        final file = File('${dir.path}/page.png');
+        await file.writeAsBytes(png!.buffer.asUint8List());
+        final result = await service.detectPage(imagePath: file.path, page: 1);
+        expect(result.usedFallback, isTrue);
+        expect(service.modelMissing, isTrue);
+        expect(service.consumeModelMissingHint(), isTrue);
+        expect(service.consumeModelMissingHint(), isFalse);
+        expect(
+          YoloOnnxService.modelMissingHint,
+          contains('未找到本地模型文件'),
+        );
+        expect(YoloOnnxService.modelMissingHint, contains('assets/models/question/'));
+      } finally {
+        await dir.delete(recursive: true);
+        YoloOnnxService.resetLoadStateForTest();
+      }
+    }, timeout: const Timeout(Duration(minutes: 5)));
+
     test('SR-P1-16：首次加载失败后补放模型（换回真实模型路径），下次检测可恢复，无需重启', () async {
       TestWidgetsFlutterBinding.ensureInitialized();
       YoloOnnxService.resetLoadStateForTest();

@@ -228,6 +228,30 @@ class FakeWrongbookNotifierRepo extends QuestionRepository {
     questions.removeWhere((e) => ids.contains(e.id));
   }
 
+  /// P1-C1：整批改题（Fake 版按“整批”语义：`failBatchSave` 为真时
+  /// 整批抛错、一道都不改（新标签也不入库），与数据层“中途失败
+  /// 整批回滚”同口径；成功时一次写全批并记下 id）。
+  bool failBatchSave = false;
+  final List<String> batchSavedIds = [];
+
+  @override
+  Future<void> saveQuestionsBatch(
+    List<Question> questionsToSave, {
+    String? newTagName,
+  }) async {
+    if (failBatchSave) throw StateError('模拟批量改题失败');
+    if (newTagName != null) tagList.add(newTagName);
+    batchSavedIds.addAll(questionsToSave.map((q) => q.id));
+    for (final q in questionsToSave) {
+      final i = questions.indexWhere((e) => e.id == q.id);
+      if (i >= 0) {
+        questions[i] = q;
+      } else {
+        questions.add(q);
+      }
+    }
+  }
+
   @override
   Future<void> saveFolder(Folder folder) async {
     final i = folderList.indexWhere((e) => e.id == folder.id);
@@ -1069,6 +1093,165 @@ void main() {
       expect(msg, contains('已删除 1 道'));
       expect(msg, contains('1 道已不在列表里，跳过'));
       expect(repo.batchDeletedIds, ['q1']);
+    });
+  });
+
+  group('P1-C1 批量移入/移出/加标签/收藏/归档：整批一个事务', () {
+    test('移入文件夹全部成功：一次调 saveQuestionsBatch，两道全进目标文件夹', () async {
+      final (repo, notifier, container) = await _setUp(
+        initial: const WrongbookInitial(subjectId: 'math'),
+      );
+      addTearDown(container.dispose);
+      notifier.openList(subjectId: 'math', folderId: 'f1');
+      notifier.update((s) => s.copyWith(selected: {'q1', 'q2'}));
+      final msg = await notifier.batchMoveToFolder('f2');
+      expect(msg, contains('已移入文件夹 2 道'));
+      expect(repo.batchSavedIds, ['q1', 'q2']);
+      expect(
+        repo.questions.firstWhere((q) => q.id == 'q1').folderIds,
+        ['f2'],
+      );
+      expect(
+        repo.questions.firstWhere((q) => q.id == 'q2').folderIds,
+        ['f2'],
+      );
+      expect(container.read(wrongbookProvider).selected, isEmpty);
+    });
+
+    test('移入文件夹整批失败：一道都不动，原文件夹题数不变，无半批文案', () async {
+      final (repo, notifier, container) = await _setUp(
+        initial: const WrongbookInitial(subjectId: 'math'),
+      );
+      addTearDown(container.dispose);
+      repo.failBatchSave = true;
+      final before = repo.questions
+          .where((q) => q.folderIds.contains('f1'))
+          .length;
+      notifier.openList(subjectId: 'math', folderId: 'f1');
+      notifier.update((s) => s.copyWith(selected: {'q1', 'q2'}));
+      final msg = await notifier.batchMoveToFolder('f2');
+      expect(msg, contains('2 道保存失败'));
+      expect(msg, isNot(contains('已移入文件夹')));
+      expect(repo.batchSavedIds, isEmpty);
+      expect(
+        repo.questions.firstWhere((q) => q.id == 'q1').folderIds,
+        ['f1'],
+      );
+      expect(
+        repo.questions.firstWhere((q) => q.id == 'q2').folderIds,
+        ['f1'],
+      );
+      expect(
+        repo.questions.where((q) => q.folderIds.contains('f1')).length,
+        before,
+      );
+    });
+
+    test('移入文件夹：跨科跳过口径不变，missing 仍计', () async {
+      final (repo, notifier, container) = await _setUp(
+        initial: const WrongbookInitial(subjectId: 'math'),
+      );
+      addTearDown(container.dispose);
+      notifier.openList(subjectId: 'math', folderId: null);
+      notifier.update((s) => s.copyWith(selected: {'q1', 'q4', 'qx'}));
+      final msg = await notifier.batchMoveToFolder('f2');
+      expect(msg, contains('已移入文件夹 1 道'));
+      expect(msg, contains('跳过 1 道其他学科的题'));
+      expect(msg, contains('1 道已不在列表里，跳过'));
+      expect(repo.batchSavedIds, ['q1']);
+      expect(
+        repo.questions.firstWhere((q) => q.id == 'q4').folderIds,
+        ['f3'],
+      );
+    });
+
+    test('移出文件夹整批失败：一道都不动，报“2 道保存失败”', () async {
+      final (repo, notifier, container) = await _setUp(
+        initial: const WrongbookInitial(subjectId: 'math'),
+      );
+      addTearDown(container.dispose);
+      repo.failBatchSave = true;
+      notifier.openList(subjectId: 'math', folderId: 'f1');
+      notifier.update((s) => s.copyWith(selected: {'q1', 'q2'}));
+      final msg = await notifier.batchMoveOut();
+      expect(msg, contains('2 道保存失败'));
+      expect(msg, isNot(contains('已移出文件夹')));
+      expect(
+        repo.questions.firstWhere((q) => q.id == 'q1').folderIds,
+        ['f1'],
+      );
+      expect(
+        repo.questions.firstWhere((q) => q.id == 'q2').folderIds,
+        ['f1'],
+      );
+    });
+
+    test('加标签整批失败：新标签也不入库，两道题的标签都不变', () async {
+      final (repo, notifier, container) = await _setUp(
+        initial: const WrongbookInitial(subjectId: 'math'),
+      );
+      addTearDown(container.dispose);
+      repo.failBatchSave = true;
+      notifier.openList(subjectId: 'math', folderId: null);
+      notifier.update((s) => s.copyWith(selected: {'q1', 'q3'}));
+      final msg = await notifier.batchAddTag(
+        picked: {'易错'},
+        newName: '常考',
+      );
+      expect(msg, contains('2 道保存失败'));
+      expect(msg, isNot(contains('已加标签')));
+      expect(repo.tagList, isNot(contains('常考')));
+      expect(repo.questions.firstWhere((q) => q.id == 'q1').tags, isEmpty);
+      expect(repo.questions.firstWhere((q) => q.id == 'q3').tags, isEmpty);
+    });
+
+    test('加标签全部成功：新建标签入库，两道题一次写完', () async {
+      final (repo, notifier, container) = await _setUp(
+        initial: const WrongbookInitial(subjectId: 'math'),
+      );
+      addTearDown(container.dispose);
+      notifier.openList(subjectId: 'math', folderId: null);
+      notifier.update((s) => s.copyWith(selected: {'q1', 'q3'}));
+      final msg = await notifier.batchAddTag(
+        picked: {'易错'},
+        newName: '常考',
+      );
+      expect(msg, contains('已加标签 2 道'));
+      expect(repo.tagList, contains('常考'));
+      expect(
+        repo.questions.firstWhere((q) => q.id == 'q1').tags,
+        ['易错', '常考'],
+      );
+      expect(repo.batchSavedIds, ['q1', 'q3']);
+    });
+
+    test('收藏整批失败：一道都不收藏，报“2 道保存失败”', () async {
+      final (repo, notifier, container) = await _setUp(
+        initial: const WrongbookInitial(subjectId: 'math'),
+      );
+      addTearDown(container.dispose);
+      repo.failBatchSave = true;
+      notifier.openList(subjectId: 'math', folderId: null);
+      notifier.update((s) => s.copyWith(selected: {'q1', 'q2'}));
+      final msg = await notifier.batchFavorite();
+      expect(msg, contains('2 道保存失败'));
+      expect(msg, isNot(contains('已收藏')));
+      expect(repo.questions.firstWhere((q) => q.id == 'q1').isFavorite, isFalse);
+      expect(repo.questions.firstWhere((q) => q.id == 'q2').isFavorite, isFalse);
+    });
+
+    test('归档全部成功：一次写全批，两道全归档', () async {
+      final (repo, notifier, container) = await _setUp(
+        initial: const WrongbookInitial(subjectId: 'math'),
+      );
+      addTearDown(container.dispose);
+      notifier.openList(subjectId: 'math', folderId: null);
+      notifier.update((s) => s.copyWith(selected: {'q1', 'q2'}));
+      final msg = await notifier.batchArchive();
+      expect(msg, contains('已归档 2 道'));
+      expect(repo.batchSavedIds, ['q1', 'q2']);
+      expect(repo.questions.firstWhere((q) => q.id == 'q1').isArchived, isTrue);
+      expect(repo.questions.firstWhere((q) => q.id == 'q2').isArchived, isTrue);
     });
   });
 }

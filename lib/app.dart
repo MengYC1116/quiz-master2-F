@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../data/database.dart';
 import '../data/repository.dart';
+import '../data/restore_journal.dart';
 import '../models/models.dart';
 import '../services/ocr_queue.dart';
 import '../services/recheck_reminder.dart';
@@ -16,6 +17,7 @@ import '../state/settings_notifier.dart';
 import '../theme/app_theme.dart';
 import '../widgets/app_shell.dart';
 import '../widgets/command_palette.dart';
+import '../widgets/database_unopenable_screen.dart';
 import 'modules/collect/collect_page.dart';
 import 'modules/detail/question_detail_page.dart';
 import 'modules/home/home_page.dart';
@@ -302,6 +304,14 @@ class _QuizMasterAppState extends ConsumerState<QuizMasterApp> {
     setState(() => _showBackupError = false);
   }
 
+  /// P1-C2：当前数据库文件的完整路径（恢复屏转 Legacy/Journal 类
+  /// 异常时用；已打开过时取实际用过的路径，否则按数据目录推算）。
+  String _currentDbPath() {
+    final used = AppDatabase.instance.dbPathUsed;
+    if (used != null && used.isNotEmpty) return used;
+    return '${AppDatabase.dataDirectoryPath()}${Platform.pathSeparator}quiz-master2.db';
+  }
+
   ThemeMode _themeModeFor(AppSettings settings) => switch (settings.themeMode) {
     'light' => ThemeMode.light,
     'dark' => ThemeMode.dark,
@@ -321,6 +331,41 @@ class _QuizMasterAppState extends ConsumerState<QuizMasterApp> {
         debugShowCheckedModeBanner: false,
         home: Scaffold(body: Center(child: CircularProgressIndicator())),
       );
+    }
+    // P1-C2：数据库打不开（开库迁移/补建失败等）时不进主界面、不只在
+    // 设置页挂一条横幅——直接显示应用内恢复屏：文案写清“请用备份恢复，
+    // 不要删库”（user_version 已是 8 时旧版也打不开），屏上有选备份
+    // 恢复的真入口（恢复前打不开的库先移到一旁保存，绝不删除）。
+    // LegacyDatabaseException / JournalCorruptException 同样是“库打
+    // 不开”，在屏边界统一转成 DatabaseOpenException 看，语义不变。
+    if (settingsAsync.hasError) {
+      final err = settingsAsync.error;
+      if (err is DatabaseOpenException ||
+          err is LegacyDatabaseException ||
+          err is JournalCorruptException) {
+        final openError = err is DatabaseOpenException
+            ? err
+            : DatabaseOpenException.fromCause(
+                dbPath: _currentDbPath(),
+                cause: err!,
+              );
+        return MaterialApp(
+          title: 'quiz-master2',
+          debugShowCheckedModeBanner: false,
+          home: DatabaseUnopenableScreen(
+            error: openError,
+            onRetry: () {
+              ref.invalidate(settingsProvider);
+              ref.invalidate(badgeCountsProvider);
+            },
+            onRestored: () {
+              ref.invalidate(settingsProvider);
+              ref.invalidate(badgeCountsProvider);
+            },
+            onExit: () => exit(1),
+          ),
+        );
+      }
     }
     if (settingsAsync.hasValue && !_startupResolved) {
       // 只解析一次：build 里不能直接 setState，约到下一帧再做

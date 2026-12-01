@@ -58,6 +58,8 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show debugPrint;
+import 'package:flutter/painting.dart' show FileImage, PaintingBinding;
 import 'package:path/path.dart' as p;
 
 /// 进程内统一文件操作锁（全局单例）。
@@ -190,30 +192,189 @@ class FileLifecycleGuard {
 
   // ------------------------------------------------------------------
   // 物理删除（全部经本机制；内部版要求调用者已持锁）。
+  //
+  // P1-E5（独立评审 2026-12-01 §3）：SR3-11 的 errno 32 只修了
+  // 测试（test/detail_page_test.dart 的清缓存 + 5 次重试删），生产
+  // 删除路径没有同款保护。Windows 上 `Image.file` 显示过的图片仍
+  // 以 mmap 句柄占着文件，直接删 / 改名（移入回收站也是 rename）
+  // 都会报 errno 32。因此全部经本守门的物理删除与改名都在动作前
+  // 先逐出相关图片缓存（见 [evictImageFiles]，与
+  // page_image_pipeline.dart 的 [evictCachedFileImage] 同款语义：
+  // 裸 FileImage 键 + 全缓存 clear + clearLiveImages），动作失败
+  // 再有限重试（[deleteMaxAttempts] 次，[deleteRetryDelay] 间隔，
+  // 永不无限循环）。重试耗尽仍按旧口径静默返回 false / 不抛错、
+  // 由孤儿清理兜底，但会记一条 debugPrint，不再无声无息。
   // ------------------------------------------------------------------
+
+  /// P1-E5：删除 / 改名单次动作的最多尝试次数（含首次）。
+  /// 与 SR3-11 测试侧补丁的 5 次同口径。
+  static const int deleteMaxAttempts = 5;
+
+  /// P1-E5：两次尝试之间的等待间隔（与 SR3-11 测试侧同口径）。
+  static const Duration deleteRetryDelay = Duration(milliseconds: 200);
+
+  /// P1-E5：图片缓存里可能持有文件句柄的扩展名。只对这类文件做
+  /// 逐出——数据库边车文件、临时文件等非图片不碰图片缓存，避免
+  /// 无关删除清空正在显示的图片缓存。
+  static const Set<String> _imageExtensions = {
+    'png',
+    'jpg',
+    'jpeg',
+    'webp',
+    'gif',
+    'bmp',
+  };
+
+  static bool _isImagePath(String path) {
+    final ext = p.extension(path).toLowerCase();
+    if (ext.isEmpty) return false;
+    return _imageExtensions.contains(ext.substring(1));
+  }
+
+  /// 测试注入：覆盖删除单次尝试的物理动作（默认 `File.delete()`）。
+  /// 仅测试用——用它模拟 Windows errno 32 式的“前 N 次删失败、
+  /// 第 N+1 次成功 / 永远失败”，验证重试口径；生产不设。
+  /// 注入函数抛错即记为该次尝试失败（进入重试）；注入函数本身
+  /// 负责真正删文件（成功路径须自己调 `file.delete()`）。
+  Future<void> Function(File file)? debugDeleteAttemptForTest;
+
+  /// P1-E5：逐出 [absolutePaths] 里图片文件的图片缓存。
+  /// 先逐个 evict 裸 FileImage 键，再一次 `clear()` + `clearLiveImages()`
+  ///（只调 `clear()` 不够：正显示的旧图以 live 条目留在缓存里，
+  /// 见 evictCachedFileImage 的 FR-05 注释）。非图片路径跳过；
+  /// 未初始化 PaintingBinding（如纯 Dart 上下文）时静默跳过——
+  /// 逐出只是“放句柄”的 best-effort，不得阻断删除本身。
+  Future<void> evictImageFiles(Iterable<String> absolutePaths) async {
+    final images =
+        absolutePaths.where(_isImagePath).toList(growable: false);
+    if (images.isEmpty) return;
+    try {
+      for (final path in images) {
+        try {
+          await FileImage(File(path)).evict();
+        } catch (_) {}
+      }
+      final cache = PaintingBinding.instance.imageCache;
+      cache.clear();
+      cache.clearLiveImages();
+    } catch (_) {
+      // Binding 未初始化等：逐出失败不阻断删除，重试删会兜底。
+    }
+  }
+
+  /// P1-E5：逐出单个文件的图片缓存（见 [evictImageFiles]）。
+  Future<void> evictImageFile(String absolutePath) =>
+      evictImageFiles([absolutePath]);
+
+  /// P1-E5：带有限重试的文件动作（删 / 改名共用）。
+  /// [attempt] 抛错即重试；耗尽返回 false 并记一条 debugPrint。
+  Future<bool> _attemptWithRetry(
+    Future<void> Function() attempt, {
+    required String label,
+  }) async {
+    for (var i = 0; i < deleteMaxAttempts; i++) {
+      try {
+        await attempt();
+        return true;
+      } catch (_) {
+        if (i == deleteMaxAttempts - 1) {
+          debugPrint(
+            'P1-E5：$label 重试 $deleteMaxAttempts 次仍失败，留给孤儿清理兜底',
+          );
+          return false;
+        }
+        await Future<void>.delayed(deleteRetryDelay);
+      }
+    }
+    return false;
+  }
 
   /// 内部删除：删除单个文件（要求调用者已持锁）。
   /// 返回 true = 文件存在且已删除；false = 文件本来就不存在或删失败
   /// （删失败静默返回 false，由孤儿清理兜底，不抛错、不回滚数据库）。
+  /// P1-E5：先逐出图片缓存再删；删失败按 [deleteMaxAttempts] /
+  /// [deleteRetryDelay] 有限重试。
   Future<bool> deleteFileLocked(File file) async {
     requireLocked();
     try {
-      if (file.existsSync()) {
-        await file.delete();
-        return true;
-      }
-      return false;
+      if (!file.existsSync()) return false;
     } catch (_) {
       return false;
     }
+    await evictImageFile(file.path);
+    final attempt = debugDeleteAttemptForTest;
+    return _attemptWithRetry(
+      () async {
+        if (attempt != null) {
+          await attempt(file);
+        } else {
+          await file.delete();
+        }
+      },
+      label: '删文件 ${file.path}',
+    );
+  }
+
+  /// 内部改名：把单个文件改名到 [destination]（要求调用者已持锁，
+  /// 回收站移入用）。返回 true = 改名成功；false = 改名失败。
+  /// P1-E5：与 [deleteFileLocked] 同款——先逐出图片缓存再改名
+  /// （Windows 上被 Image.file 占着的文件 rename 同样报 errno 32），
+  /// 失败有限重试；耗尽返回 false，调用方按“文件原地保留”处理。
+  Future<bool> renameFileLocked(File file, String destination) async {
+    requireLocked();
+    await evictImageFile(file.path);
+    return _attemptWithRetry(
+      () => file.rename(destination),
+      label: '改名文件 ${file.path}',
+    );
+  }
+
+  /// 内部改名：把整个目录改名到 [destination]（要求调用者已持锁，
+  /// 任务目录移入回收站）。返回 true = 改名成功；false = 改名失败。
+  /// P1-E5：先逐出目录内全部图片文件的缓存（页图、归一化副本都
+  /// 可能正显示着），再改名、失败有限重试；耗尽返回 false，
+  /// 调用方按“目录原地保留”处理。
+  Future<bool> renameDirectoryLocked(
+    Directory dir,
+    String destination,
+  ) async {
+    requireLocked();
+    final files = <String>[];
+    try {
+      if (dir.existsSync()) {
+        for (final e in dir.listSync(recursive: true)) {
+          if (e is File) files.add(e.path);
+        }
+      }
+    } catch (_) {}
+    await evictImageFiles(files);
+    return _attemptWithRetry(
+      () => dir.rename(destination),
+      label: '改名目录 ${dir.path}',
+    );
   }
 
   /// 内部删除：递归删除一个目录（要求调用者已持锁）。
+  /// P1-E5：先逐出目录内图片文件的缓存再删（Windows 上目录内任一
+  /// 图片被 Image.file 占着，递归删都会报 errno 32），失败有限
+  /// 重试；耗尽静默跳过并记一条 debugPrint（旧口径：不抛错，
+  /// 由孤儿清理 / 下次启动兜底）。
   Future<void> deleteDirectoryLocked(Directory dir) async {
     requireLocked();
+    final files = <String>[];
     try {
-      if (dir.existsSync()) await dir.delete(recursive: true);
-    } catch (_) {}
+      if (!dir.existsSync()) return;
+      for (final e in dir.listSync(recursive: true)) {
+        if (e is File) files.add(e.path);
+      }
+    } catch (_) {
+      return;
+    }
+    await evictImageFiles(files);
+    await _attemptWithRetry(
+      () => dir.delete(recursive: true),
+      label: '删目录 ${dir.path}',
+    );
   }
 
   /// 内部删除：删除一个空目录（要求调用者已持锁；非空时删不掉，

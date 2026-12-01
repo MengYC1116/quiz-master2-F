@@ -51,6 +51,82 @@ class LegacyDatabaseException implements Exception {
   String toString() => 'LegacyDatabaseException: $message';
 }
 
+/// P1-C2：数据库打不开（开库迁移/补建失败等）：调用方据此展示应用内
+/// 恢复入口，而不是只报一句“打不开”。[message] 直接展示给用户：
+/// 含“不要删库”与“请用备份恢复”指引，以及版本说明——user_version
+/// 已是 8 时旧版应用也打不开，不要让用户误以为“装回旧版就能打开”。
+class DatabaseOpenException implements Exception {
+  DatabaseOpenException({
+    required this.dbPath,
+    required this.cause,
+    required this.detectedVersion,
+  }) : message = _buildMessage(
+         dbPath: dbPath,
+         cause: cause,
+         detectedVersion: detectedVersion,
+         fileExists: File(dbPath).existsSync(),
+       );
+
+  /// 按原始错误与只读探针到的版本拼出用户文案（不抛错：探针读不到
+  /// 版本时 [detectedVersion] 为 null，文案按“版本无法确认”写）。
+  factory DatabaseOpenException.fromCause({
+    required String dbPath,
+    required Object cause,
+  }) {
+    int? version;
+    try {
+      version = AppDatabase.probeDatabaseUserVersion(dbPath);
+    } catch (_) {
+      version = null;
+    }
+    return DatabaseOpenException(
+      dbPath: dbPath,
+      cause: cause,
+      detectedVersion: version,
+    );
+  }
+
+  final String dbPath;
+
+  /// 原始错误（迁移/补建/Drift 抛出的那个），文案末尾原样附上。
+  final Object cause;
+
+  /// 只读探针读到的 `PRAGMA user_version`；读不到为 null。
+  final int? detectedVersion;
+
+  /// 直接展示给用户的文案。
+  final String message;
+
+  static String _buildMessage({
+    required String dbPath,
+    required Object cause,
+    required int? detectedVersion,
+    required bool fileExists,
+  }) {
+    final versionLine = switch (detectedVersion) {
+      null => '无法确认数据库版本（文件可能已损坏或正被其他程序占用）。',
+      > AppDatabase.schemaVersion =>
+        '这个数据库是新版格式（v$detectedVersion），当前应用只支持到 '
+            'v${AppDatabase.schemaVersion}；旧版应用也打不开，请用新版应用打开，或用备份恢复。',
+      AppDatabase.schemaVersion =>
+        '这个数据库已经是最新格式（v$detectedVersion），旧版应用也打不开'
+            '——不是版本太旧的问题，别去装旧版。',
+      >= 2 => '数据库是 v$detectedVersion 格式。',
+      _ => '数据库还是很旧的格式（v$detectedVersion）。',
+    };
+    final fileLine = fileExists
+        ? '原来的数据库文件还在原处，没有被新建的空库覆盖。'
+        : '数据库文件不在原位；恢复时会新建一个空库再导入备份。';
+    return '数据库打不开，应用暂时无法使用。\n$versionLine\n'
+        '请用备份恢复，不要删除数据库文件：$fileLine'
+        '点“选择备份文件并恢复”，选一个 .qm2backup 备份文件就能恢复；'
+        '恢复前，打不开的数据库会先移到一旁保存，不会删除。\n原始错误：$cause';
+  }
+
+  @override
+  String toString() => 'DatabaseOpenException: $message';
+}
+
 /// §2.3：备份恢复被拒绝（版本不对 / 关键表不全 / 行不合法）：
 /// message 直接展示给用户（须是具体原因，不是笼统的“恢复失败”）。
 class BackupRestoreException implements Exception {
@@ -473,18 +549,33 @@ class AppDatabase {
       // 恢复日志损坏 / 快照缺失 / 回滚目录缺失：拒绝开库，不滑入
       // fallback（否则中断的恢复会被静默丢下、新旧库并存）。
       rethrow;
+    } on DatabaseOpenException {
+      // P1-C2：openAt 已包好的打不开异常（迁移/补建失败等）原样上抛，
+      // 调用方凭它展示应用内恢复入口，不再包成笼统的 StateError。
+      rethrow;
     } catch (e) {
       // B3-P01：fallback 只收窄到“主位置无库文件”的不可写情况。
       // 已有库文件时任何打开失败（损坏的 v2 库、权限错误、被占用）
       // 都明确报错，不静默建空库。
+      // P1-C2：同样包成 DatabaseOpenException——文案写清“请用备份
+      // 恢复，不要删库”，并注明 user_version 已是 8 时旧版也打不开。
       if (!shouldFallbackAfterOpenFailure(dbPath)) {
-        throw StateError('数据库打不开，已拒绝新建空库，请检查文件权限或备份后处理：$dbPath（$e）');
+        throw DatabaseOpenException.fromCause(dbPath: dbPath, cause: e);
       }
       final installDir = p.dirname(Platform.resolvedExecutable);
       final fallbackDir = Directory(p.join(installDir, 'data'));
-      await fallbackDir.create(recursive: true);
-      dbPath = p.join(fallbackDir.path, 'quiz-master2.db');
-      _db = await openAt(dbPath);
+      final fallbackPath = p.join(fallbackDir.path, 'quiz-master2.db');
+      try {
+        await fallbackDir.create(recursive: true);
+        dbPath = fallbackPath;
+        _db = await openAt(dbPath);
+      } catch (fallbackError) {
+        if (fallbackError is DatabaseOpenException) rethrow;
+        throw DatabaseOpenException.fromCause(
+          dbPath: fallbackPath,
+          cause: fallbackError,
+        );
+      }
     }
     dbPathUsed = dbPath;
     // WP-C #8 U3-2：启动清扫回收站（只删移入超过 7 天且重查无引用
@@ -546,6 +637,12 @@ class AppDatabase {
   @visibleForTesting
   static bool shouldFallbackAfterOpenFailure(String dbPath) =>
       shouldFallbackAfterOpenFailureImpl(dbPath);
+
+  /// P1-C2：只读探针读 `PRAGMA user_version`（不触发迁移/建表）。
+  /// 读不到返回 null，绝不抛错。
+  @visibleForTesting
+  static int? probeDatabaseUserVersion(String dbPath) =>
+      probeDatabaseUserVersionImpl(dbPath);
 
   static Future<QuizDatabase> openAt(String dbPath) => openAtImpl(dbPath);
 
@@ -687,6 +784,13 @@ class AppDatabase {
     QuizDatabase db,
     List<String> ids,
   ) => deleteQuestionsBatchFromImpl(db, ids);
+
+  /// P1-C1：批量改题，整批一个事务（见 [updateQuestionsBatchFromImpl]）。
+  static Future<void> updateQuestionsBatchFrom(
+    QuizDatabase db,
+    List<Question> questions, {
+    String? newTagName,
+  }) => updateQuestionsBatchFromImpl(db, questions, newTagName: newTagName);
   // -- db_settings.dart --
 
   static String normalizeRecentKind(String kind) =>
@@ -960,6 +1064,27 @@ class AppDatabase {
     QuizDatabase db,
     Map<String, dynamic> data,
   ) => importBackupJsonIntoImpl(db, data);
+
+  /// P1-C2：恢复屏用的备份字节解析（不碰数据库，见
+  /// [parseBackupBytesForRestoreImpl]）。
+  static ({Map<String, dynamic> data, List<int>? zipBytes})
+  parseBackupBytesForRestore(List<int> bytes) =>
+      parseBackupBytesForRestoreImpl(bytes);
+
+  /// P1-C2：打不开的数据库上的备份恢复（应用内逃生口，见
+  /// [restoreBackupOverUnopenableDatabaseImpl]）：先把打不开的库
+  /// 文件改名移到一旁（绝不删除），再在原位置新建空库导入备份，
+  /// 成功后直接接管单例；失败则把原库放回原处。
+  static Future<({QuizDatabase db, String? quarantinedPath, List<String> warnings})>
+  restoreBackupOverUnopenableDatabase({
+    required String dbPath,
+    List<int>? zipBytes,
+    Map<String, dynamic>? jsonData,
+  }) => restoreBackupOverUnopenableDatabaseImpl(
+    dbPath: dbPath,
+    zipBytes: zipBytes,
+    jsonData: jsonData,
+  );
 
   static Future<List<int>> exportBackupZipFrom(
     QuizDatabase db, {

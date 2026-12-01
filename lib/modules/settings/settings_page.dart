@@ -35,8 +35,9 @@ String restoreSuccessMessage({
 ///
 /// 结构与文案以 HTML 原型 `viewSettings()` 为准（R0 附录 A）：
 /// 外观三段 + 问候语（保存/恢复默认，留空保存不生效）；复习含加入方式
-/// 说明行、复查间隔/自查次数/每轮错因数/跳过次数/重做答案默认/通知
-/// 开关 + 提醒时间/复习列表排序；错题本默认视图/排序/每页数量；
+/// 说明行、复查间隔/自查次数/每轮错因数/跳过次数/重做答案默认/
+/// 复习列表排序（P0-6：到期复习提醒开关 + 提醒时间入口已下线，见
+/// _buildReview 里的 TODO，Android 接真通知后再恢复）；错题本默认视图/排序/每页数量；
 /// 数据备份/恢复（恢复先选文件再弹窗确认，含备份题数与当前题数）、
 /// 数据库位置（改后提示重启才生效）、空间占用与孤儿清理（P3 §4.5：
 /// 打开数据组时统计/扫描，清理前预览确认）、缓存清理（先预览临时文件数 +
@@ -378,9 +379,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         } catch (_) {}
         _snack(
           // WP-C #8 U3-2：部分完成的备份必须明示，不静默记“已保存”。
+          // P1-H2：备份是未加密 ZIP（含明文题库 + 全部题图），导出成功
+          // 时写明未加密、请勿外传。
           report.status == BackupExportStatus.complete
-              ? '备份已保存（含题目图片，此备份仅新版可恢复）'
-              : '备份已保存（部分完成：${report.brokenFiles.length} 个文件未包含在备份中；${report.warnings.join('；')}）',
+              ? '备份已保存（含题目图片，此备份仅新版可恢复；备份未加密，请勿外传）'
+              : '备份已保存（部分完成：${report.brokenFiles.length} 个文件未包含在备份中；${report.warnings.join('；')}；备份未加密，请勿外传）',
         );
       } catch (_) {
         // 待定3：写文件失败 = 本次备份失败，记标志（首页出红横幅）；
@@ -631,19 +634,6 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       _cachePreview = _controller.scanCache();
     });
     _snack(deleted == 0 ? '没有可清理的缓存' : '已清理 $deleted 项缓存');
-  }
-
-  Future<void> _pickNotifyTime() async {
-    final parts = _s.notifyTime.split(':');
-    final initial = TimeOfDay(
-      hour: int.tryParse(parts.elementAtOrNull(0) ?? '') ?? 20,
-      minute: int.tryParse(parts.elementAtOrNull(1) ?? '') ?? 0,
-    );
-    final picked = await showTimePicker(context: context, initialTime: initial);
-    if (picked == null) return;
-    final text =
-        '${picked.hour.toString().padLeft(2, '0')}:${picked.minute.toString().padLeft(2, '0')}';
-    await _apply(_s.copyWith(notifyTime: text));
   }
 
   // ---------- 考试倒计时（B11-9） ----------
@@ -1057,26 +1047,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             onChanged: (v) => _apply(_s.copyWith(redoAnswerHidden: v)),
           ),
         ),
-        _row(
-          '到期复习提醒',
-          _segmented<bool>(
-            value: _s.notifyEnabled,
-            options: const [
-              QmSegmentOption(value: true, label: '开'),
-              QmSegmentOption(value: false, label: '关'),
-            ],
-            onChanged: (v) => _apply(_s.copyWith(notifyEnabled: v)),
-          ),
-        ),
-        _row(
-          '提醒时间',
-          QmButton(
-            label: _s.notifyTime,
-            variant: QmButtonVariant.secondary,
-            size: QmButtonSize.small,
-            onPressed: _s.notifyEnabled ? _pickNotifyTime : null,
-          ),
-        ),
+        // P0-6（必须修批 F）：到期复习提醒功能推迟——提醒开关与提醒时间
+        // 入口已下线，不留点了没反应的假开关；Android 时接真通知
+        // （flutter_local_notifications + 权限申请）后再恢复入口。
+        // 模型字段 notifyEnabled / notifyTime（lib/models/models.dart）
+        // 保留不动，提醒触发逻辑（recheck_reminder 等）不改。
         _row(
           '复习列表默认排序',
           _segmented<String>(
@@ -1425,6 +1400,15 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               ? '状态：已设置'
               : '状态：未设置',
           key: const Key('bigmodel-key-status'),
+          style: TextStyle(
+            fontSize: R10Tokens.settingsRowDescFontSize,
+            color: palette.muted,
+          ),
+        ),
+        // P1-H3：填 key 即同意题图自动上云识别——输入区下写明，
+        // 不让“图片将发送至 BigModel 云端识别”只存在于文档里。
+        Text(
+          '图片将发送至 BigModel 云端识别',
           style: TextStyle(
             fontSize: R10Tokens.settingsRowDescFontSize,
             color: palette.muted,

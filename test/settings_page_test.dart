@@ -243,21 +243,17 @@ void main() {
       expect(applied.last.redoAnswerHidden, isFalse);
     });
 
-    testWidgets('通知提醒：点关回调 notifyEnabled=false，提醒时间禁用', (tester) async {
-      final applied = await pumpSettings(tester);
-      await openGroup(tester, '复习');
-      expect(find.text('20:00'), findsOneWidget);
-      await tester.tap(find.text('关'));
-      await tester.pumpAndSettle();
-      expect(applied.last.notifyEnabled, isFalse);
-    });
-
-    testWidgets('到期复习提醒：开关行显示新名称（FSRS 全量迁移包 3）',
+    // P0-6（必须修批 F）：到期复习提醒入口已下线——复习组里不再出现
+    // 提醒开关与提醒时间；模型字段保留（见 models.dart），本页不写。
+    testWidgets('到期复习提醒入口已下线：复习组无提醒开关与提醒时间',
         (tester) async {
       await pumpSettings(tester);
       await openGroup(tester, '复习');
-      expect(find.text('到期复习提醒'), findsOneWidget);
-      expect(find.text('复查提醒'), findsNothing);
+      expect(find.text('到期复习提醒'), findsNothing);
+      expect(find.text('提醒时间'), findsNothing);
+      expect(find.text('20:00'), findsNothing);
+      // 复习组其余行仍在：入口下线没动到相邻行。
+      expect(find.text('复习列表默认排序'), findsOneWidget);
     });
 
     testWidgets('复习列表默认排序：点按学科回调 reviewSort=subject', (tester) async {
@@ -350,6 +346,13 @@ void main() {
       expect(find.text('改位置'), findsOneWidget);
       expect(find.text('备份题库'), findsOneWidget);
       expect(find.text('选择备份文件…'), findsOneWidget);
+    });
+
+    // P1-H3（必须修批 F）：key 输入区下写明题图将发送至 BigModel 云端识别。
+    testWidgets('BigModel key 输入区下有云端识别说明', (tester) async {
+      await pumpSettings(tester);
+      await openGroup(tester, '数据');
+      expect(find.text('图片将发送至 BigModel 云端识别'), findsOneWidget);
     });
 
     testWidgets('缓存预览：显示无缓存或真实预览，不抛错', (tester) async {

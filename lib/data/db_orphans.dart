@@ -193,11 +193,14 @@ Future<bool> _moveFileToTrashLocked({
   final movedAtMs = DateTime.now().millisecondsSinceEpoch;
   final trashName =
       '$movedAtMs-${_trashRand()}-${p.basename(file.path)}';
-  try {
-    await file.rename(p.join(trashDir.path, trashName));
-  } catch (_) {
-    return false;
-  }
+  // P1-E5：经守门改名——先逐出图片缓存再 rename、失败有限重试
+  // （Windows 上被 Image.file 占着的切片直接 rename 报 errno 32）。
+  // 改名失败 → 文件原地保留，返回 false。
+  final renamed = await FileLifecycleGuard.instance.renameFileLocked(
+    file,
+    p.join(trashDir.path, trashName),
+  );
+  if (!renamed) return false;
   entries.add((
     trashName: trashName,
     originalRel: originalRel,
@@ -236,11 +239,14 @@ Future<bool> _moveDirectoryToTrashLocked({
   final movedAtMs = DateTime.now().millisecondsSinceEpoch;
   final trashName =
       '$movedAtMs-${_trashRand()}-${p.basename(dir.path)}';
-  try {
-    await dir.rename(p.join(trashDir.path, trashName));
-  } catch (_) {
-    return false;
-  }
+  // P1-E5：经守门改名——先逐出目录内图片缓存再 rename、失败有限
+  // 重试（任务目录里的页图被 Image.file 占着时直接 rename 报
+  // errno 32）。改名失败 → 目录原地保留，返回 false。
+  final renamed = await FileLifecycleGuard.instance.renameDirectoryLocked(
+    dir,
+    p.join(trashDir.path, trashName),
+  );
+  if (!renamed) return false;
   entries.add((
     trashName: trashName,
     originalRel: originalRel,

@@ -640,6 +640,35 @@ Future<void> deleteQuestionsBatchFromImpl(
   }
 }
 
+/// P1-C1：批量改题（错题本批量移入/移出/加标签/收藏/归档）：整批一个
+/// 事务——逐题走事务内版本 [_upsertQuestionIntoTxn]（不经
+/// [upsertQuestionIntoImpl] 的逐题事务，避免嵌套 savepoint；
+/// 与 [deleteQuestionsBatchFromImpl] 同模式）。中途任一题失败，
+/// 整批回滚，不出现改一半的状态；调用方按整体成功 / 失败报数，
+/// 与批量删除（FR-37）同口径。
+/// [newTagName] 非空时先在同一事务内插标签行（同名去重，与
+/// `insertTag` 的 `insertOrIgnore` 同语义），标签入库失败时整批
+/// 回滚——标签与逐题保存要么一起进库，要么一道都不进。
+Future<void> updateQuestionsBatchFromImpl(
+  QuizDatabase db,
+  List<Question> questions, {
+  String? newTagName,
+}) async {
+  await db.transaction(() async {
+    if (newTagName != null) {
+      await db
+          .into(db.tags)
+          .insert(
+            TagsCompanion.insert(id: 'tag-$newTagName', name: newTagName),
+            mode: InsertMode.insertOrIgnore,
+          );
+    }
+    for (final q in questions) {
+      await _upsertQuestionIntoTxn(db, q);
+    }
+  });
+}
+
 /// §4.5/§3.4：从复习队列里去掉该题的项（队列是 ReviewQueueItem
 /// 对象数组，按 questionId 匹配，不再拼字符串比对）。
 Future<void> _removeFromReviewQueueTxn(
@@ -981,6 +1010,32 @@ extension AppDatabaseQuestions on AppDatabase {
           DataChangeKind.badges,
           DataChangeKind.questions,
           DataChangeKind.reviewRecords,
+        },
+      ),
+    );
+  }
+
+  /// P1-C1：批量改题（整批一个事务，见 [updateQuestionsBatchFromImpl]）。
+  /// 成功后只发一个事件（多题，questionId 为空）；题与新标签都空时
+  /// 直接返回，不发事件（只有新标签、无题时仍入库标签，与旧
+  /// `batchAddTag`“空选仍建标签”的行为一致）。
+  Future<void> updateQuestionsBatch(
+    List<Question> questions, {
+    String? newTagName,
+  }) async {
+    if (questions.isEmpty && newTagName == null) return;
+    final d = await db;
+    await AppDatabase.updateQuestionsBatchFrom(
+      d,
+      questions,
+      newTagName: newTagName,
+    );
+    DataChangeBus.instance.emit(
+      DataChangeEvent(
+        kinds: {
+          DataChangeKind.badges,
+          DataChangeKind.questions,
+          if (newTagName != null) DataChangeKind.subjects,
         },
       ),
     );

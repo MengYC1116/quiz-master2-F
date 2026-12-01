@@ -509,6 +509,16 @@ class QuestionRepository {
   Future<void> deleteQuestions(List<Question> questions) async =>
       _db.deleteQuestionsBatch(questions.map((q) => q.id).toList());
 
+  /// P1-C1：批量改题（错题本批量移入/移出/加标签/收藏/归档）：
+  /// 整批一个事务（数据层 `updateQuestionsBatch`），中途失败整批
+  /// 回滚；调用方按整体成功 / 失败报数，与批量删除同口径，不再逐题
+  /// `save`。`newTagName` 非空时新标签与逐题保存同一事务入库。
+  Future<void> saveQuestionsBatch(
+    List<Question> questions, {
+    String? newTagName,
+  }) async =>
+      _db.updateQuestionsBatch(questions, newTagName: newTagName);
+
   // ---------- 学科 / 文件夹 / 标签 / 试卷 / 知识点 / 设置 ----------
 
   Future<List<Subject>> subjects() => _db.allSubjects();

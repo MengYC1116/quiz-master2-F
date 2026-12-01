@@ -241,8 +241,6 @@ class _ReportPageState extends ConsumerState<ReportPage> {
             formalCorrectCount: report.formalCorrectCount,
             formalWrongQuestionCount: report.formalWrongQuestionCount,
             passRate: report.passRate,
-            gradedTotal: report.gradedFormalCount,
-            gradedCorrect: report.gradedFormalCorrectCount,
           ),
           SizedBox(height: DesignTokens.reportSuggestMarginTop * scale),
           _suggestion(palette, scale, nextSentence),
@@ -344,20 +342,14 @@ class _ReportPageState extends ConsumerState<ReportPage> {
   }
 
   /// 三个核心数一排（HTML `.rpt-core` / `.rpt-num`；FSRS 口径，
-  /// 单位写清：答对按作答次数计，答错按题计，答对率是客观答对率）。
+  /// 单位写清：答对按作答次数计，答错按题计）。
   Widget _coreStrip(
     AppPalette palette,
     double scale, {
     required int formalCorrectCount,
     required int formalWrongQuestionCount,
     required int? passRate,
-    required int gradedTotal,
-    required int gradedCorrect,
   }) {
-    final rateSmall = gradedTotal == 0
-        ? '这段时间还没有已判分的正式复习作答'
-        : '正式复习 $gradedTotal 次已判分，答对 $gradedCorrect 次'
-              ' · 客观答对率';
     final cells = [
       _CoreCell(
         valueKey: const ValueKey('report-core-formal-correct'),
@@ -375,7 +367,6 @@ class _ReportPageState extends ConsumerState<ReportPage> {
         valueKey: const ValueKey('report-core-formal-rate'),
         value: passRate == null ? '—' : '$passRate%',
         label: '正式复习答对率',
-        small: rateSmall,
       ),
     ];
     return Container(
@@ -727,13 +718,13 @@ class _CoreCell {
     required this.valueKey,
     required this.value,
     required this.label,
-    required this.small,
+    this.small,
   });
 
   final Key valueKey;
   final String value;
   final String label;
-  final String small;
+  final String? small;
 
   Widget build(AppPalette palette, double scale) {
     return Padding(
@@ -765,15 +756,17 @@ class _CoreCell {
               color: palette.ink,
             ),
           ),
-          const SizedBox(height: 2),
-          Text(
-            small,
-            style: TextStyle(
-              fontSize: DesignTokens.reportCoreSmallFontSize,
-              height: 1.5,
-              color: palette.muted,
+          if (small != null) ...[
+            const SizedBox(height: 2),
+            Text(
+              small!,
+              style: TextStyle(
+                fontSize: DesignTokens.reportCoreSmallFontSize,
+                height: 1.5,
+                color: palette.muted,
+              ),
             ),
-          ),
+          ],
         ],
       ),
     );

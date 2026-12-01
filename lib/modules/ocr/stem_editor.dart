@@ -726,11 +726,6 @@ class _StemEditorState extends State<StemEditor> {
         if (candidateStem != null && _showCandidate)
           _candidatePanel(candidateStem),
         const SizedBox(height: 8),
-        const Text(
-          '普通文字直接改；公式可看、可删、可恢复为原图；配图可删除，按住配图左上角 ⋮⋮ 可拖动换位',
-          style: TextStyle(fontSize: 12, color: Colors.grey),
-        ),
-        const SizedBox(height: 8),
         if (_drafts.isEmpty)
           const Text(
             '还没有识别出的题干，可以直接输入',

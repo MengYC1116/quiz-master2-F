@@ -136,7 +136,7 @@ void main() {
         },
       );
       // 横幅是 Text.rich（标题 + 正文同一 Text，批一 FR-03 同款做法），
-      // 须用 textContaining；操作说明默认折叠，不会多命中一个“框重叠”。
+      // 须用 textContaining；E 包已删“操作说明”折叠区，不会再多命中。
       expect(find.textContaining('框重叠'), findsOneWidget);
       expect(find.textContaining('第 1、2 道题的框叠在一起，请调开再确认。'), findsOneWidget);
       expect(find.textContaining('有框重叠了'), findsNothing);

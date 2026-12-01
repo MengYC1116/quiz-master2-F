@@ -22,6 +22,10 @@ Windows 个人智能错题本（大学个人用），1:1 复刻主预览
   letterbox 预处理 → CHW float32 输入 → OrtSession 推理 →
   解码 + NMS；第 2 层暂缓（`intraEnabled=false`，模型需重训；
   检测逻辑与数据模型保留，见 D-23，再接入点见该文件注释）。
+  注意：自动切题依赖本地手动放置的模型文件
+  （`assets/models/question/yolo11s-question-v1.onnx`，约 38MB，不在
+  git 仓库里），仓库检出后默认不可用，只能手动框选；模型缺失时收集页
+  每会话提示一次，不静默回退。
 
 ## 运行（Linux 验证）
 
@@ -52,11 +56,13 @@ lib/
   theme/app_theme.dart 年轻学习伙伴感（亮色 / 深色冷灰）
   models/models.dart   学科/错因/题目/文件夹/设置等模型
   data/
-    database.dart      SQLite（v2 全新 schema，schemaVersion 2，13 张表）
-                       Batch 4 拆分后只剩入口 + 10 个 part 文件
-                       db_backup / db_catalog / db_codec / db_collect /
-                       db_orphans / db_paths / db_questions / db_schema /
-                       db_settings / db_storage（实现见代码地图 §2）
+    database.dart      SQLite（schema v8，20 张表，链式迁移 2→8，见代码地图 §3）
+                       拆分后只剩入口 + 15 个 part 文件
+                       db_paths / db_schema / db_storage / db_codec /
+                       db_questions / db_option_contents / db_catalog /
+                       db_collect / db_orphans / db_settings /
+                       db_recently_viewed / db_ocr_jobs / db_saved_searches /
+                       db_backup / db_fsrs（实现见代码地图 §2）
     repository.dart    各页共用查询口径
     demo_data.dart     演示数据定义：`demoQuestions()` 已于 Batch 5
                        （SR-P2-13）删除，演示题的唯一合法来源是 v1 老库
