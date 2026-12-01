@@ -264,6 +264,19 @@ class FakeWrongbookRepo extends QuestionRepository {
   Future<void> addTag(String name) async {
     if (!tagList.contains(name)) tagList.add(name);
   }
+
+  /// P1-C1：整批改题（Fake 版按“整批”语义：一次写全批，与单题
+  /// save 同款内存写；新标签与逐题保存一起入库）。
+  @override
+  Future<void> saveQuestionsBatch(
+    List<Question> questionsToSave, {
+    String? newTagName,
+  }) async {
+    if (newTagName != null) await addTag(newTagName);
+    for (final q in questionsToSave) {
+      await save(q);
+    }
+  }
 }
 
 FakeWrongbookRepo threeSubjectRepo() {
@@ -2948,7 +2961,10 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('共 10 道 · 按收集时间 新 → 旧'), findsOneWidget);
       expect(find.textContaining('第 1/1 页'), findsOneWidget);
-      expect(repo.archivedChanges.length, 2);
+      // P1-C1：批量归档走整批 saveQuestionsBatch，不再逐题调
+      // repo.archive——按实际结果断言（两道已归档），不再数
+      // archive() 调用日志；单题恢复仍走 archive，见 977/1692 行。
+      expect(repo.questions.where((q) => q.isArchived).length, 2);
     });
 
     testWidgets('SR2-76 每页条数切换后页码复位到第 1 页', (tester) async {

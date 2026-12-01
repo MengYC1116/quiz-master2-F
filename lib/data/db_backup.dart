@@ -3145,6 +3145,175 @@ Future<void> performStartupRestoreIfNeeded(String dbPath) async {
   );
 }
 
+/// P1-C2：恢复屏（数据库打不开时）用的备份字节解析：与设置页
+/// SettingsNotifier.parseRestoreFile 同口径（zip 按魔数识别、
+/// JSON 走 validateBackupData），但不碰数据库、不读文件，
+/// 只解析调用方已读到的字节。返回备份数据与 zip 字节（老 JSON
+/// 备份 zipBytes 为 null）。校验不过抛 BackupRestoreException，
+/// 不是备份抛 FormatException。
+({Map<String, dynamic> data, List<int>? zipBytes})
+parseBackupBytesForRestoreImpl(List<int> bytes) {
+  if (bytes.length > maxBackupFileBytes) {
+    throw BackupRestoreException(
+      '备份文件超过 200MB 上限（当前 ${(bytes.length / 1024 / 1024).toStringAsFixed(1)}MB），'
+      '请先减少题目/图片后重新备份',
+    );
+  }
+  if (isZipBytes(bytes)) {
+    return (data: readBackupJsonFromZipImpl(bytes), zipBytes: bytes);
+  }
+  final decoded = jsonDecode(utf8.decode(bytes));
+  if (decoded is! Map<String, dynamic>) throw const FormatException();
+  validateBackupDataImpl(decoded);
+  return (data: decoded, zipBytes: null);
+}
+
+/// P1-C2：打不开的数据库上的备份恢复（应用内逃生口）。
+///
+/// 适用：开库迁移/补建失败、库文件损坏等导致 [AppDatabase.openAt]
+/// 抛 [DatabaseOpenException]，应用进不去、设置页的恢复入口也用不
+/// 上的情况。步骤：① 先校验备份（备份不对时原库一动不动）；② 把
+/// 打不开的库文件改名移到一旁（`quiz-master2.db.unopenable-<时间戳>`，
+/// 连 -wal/-shm 一起移），绝不删除；③ 在原位置新建一个空 v8 库，
+/// 再把备份导入进去；④ 成功后直接接管单例，不用重启应用。
+/// ③/④ 任一步失败：删掉刚建的新库，把移开的原库放回原处再抛错；
+/// 放不回去时抛错里写明隔离文件的路径，用户可手动放回。
+/// [zipBytes] 与 [jsonData] 有且只能传一个（zip 备份传前者，
+/// 老 JSON 备份传后者）；返回恢复后的库、隔离文件路径（原位置本来
+/// 就没有库文件时为 null）与恢复警告。
+Future<({QuizDatabase db, String? quarantinedPath, List<String> warnings})>
+restoreBackupOverUnopenableDatabaseImpl({
+  required String dbPath,
+  List<int>? zipBytes,
+  Map<String, dynamic>? jsonData,
+}) async {
+  if ((zipBytes == null) == (jsonData == null)) {
+    throw BackupRestoreException('恢复失败：没有可用的备份数据');
+  }
+  // 第 1 步：先校验备份，再动原库。
+  late final Map<String, dynamic> data;
+  if (zipBytes != null) {
+    data = readBackupJsonFromZipImpl(zipBytes);
+  } else {
+    data = jsonData!;
+    validateBackupDataImpl(data);
+  }
+  final dir = p.dirname(dbPath);
+  // 第 2 步：隔离打不开的库——改名，不删除。
+  String? quarantinedPath;
+  final dbFile = File(dbPath);
+  if (dbFile.existsSync()) {
+    final now = DateTime.now();
+    String two(int n) => n.toString().padLeft(2, '0');
+    final stamp =
+        '${now.year}${two(now.month)}${two(now.day)}-'
+        '${two(now.hour)}${two(now.minute)}${two(now.second)}';
+    var candidate = '$dbPath.unopenable-$stamp';
+    var n = 1;
+    while (File(candidate).existsSync()) {
+      candidate = '$dbPath.unopenable-$stamp-$n';
+      n++;
+    }
+    try {
+      await dbFile.rename(candidate);
+      for (final suffix in ['-wal', '-shm']) {
+        final side = File('$dbPath$suffix');
+        if (side.existsSync()) {
+          try {
+            await side.rename('$candidate$suffix');
+          } catch (_) {
+            // 附属文件移不过去不阻断恢复：主库已隔离，残留的 -wal
+            // 由新库按 salt 校验忽略（与删老库同口径）。
+          }
+        }
+      }
+    } catch (e) {
+      throw BackupRestoreException(
+        '打不开的数据库移不开（可能正被其他程序占用），原库没动，'
+        '请关闭其他程序后重试：$e',
+      );
+    }
+    quarantinedPath = candidate;
+  }
+  // 第 3 步：原位置新建空库，再导入备份。
+  late final QuizDatabase fresh;
+  try {
+    fresh = await openAtImpl(dbPath);
+  } catch (e) {
+    await _restoreQuarantinedDb(dbPath, quarantinedPath);
+    throw BackupRestoreException('恢复失败：新建空库失败，原数据库已放回原处：$e');
+  }
+  late final List<String> warnings;
+  try {
+    if (zipBytes != null) {
+      warnings = await importBackupZipIntoImpl(fresh, zipBytes, dataDir: dir);
+    } else {
+      await importBackupJsonIntoImpl(fresh, data);
+      warnings = const [];
+    }
+  } catch (e) {
+    try {
+      await fresh.close();
+    } catch (_) {}
+    for (final suffix in ['', '-wal', '-shm']) {
+      try {
+        final f = File('$dbPath$suffix');
+        if (f.existsSync()) await f.delete();
+      } catch (_) {}
+    }
+    final putBack = await _restoreQuarantinedDb(dbPath, quarantinedPath);
+    final cause = e is BackupRestoreException ? e.message : e.toString();
+    if (putBack) {
+      throw BackupRestoreException('恢复失败，原数据库已放回原处，没有丢失：$cause');
+    }
+    throw BackupRestoreException(
+      '恢复失败，且打不开的数据库没能放回原处，它还在：$quarantinedPath；'
+      '恢复错误：$cause',
+    );
+  }
+  // 第 4 步：接管单例——之后业务直接读恢复后的库，不用重启应用。
+  AppDatabase.instance._db = fresh;
+  AppDatabase.instance._dbFuture = Future.value(fresh);
+  AppDatabase.instance.dbPathUsed = dbPath;
+  DataChangeBus.instance.emit(
+    const DataChangeEvent(
+      kinds: {
+        DataChangeKind.badges,
+        DataChangeKind.reviewRecords,
+        DataChangeKind.subjects,
+        DataChangeKind.questions,
+        DataChangeKind.settings,
+        DataChangeKind.recentlyViewed,
+      },
+    ),
+  );
+  return (db: fresh, quarantinedPath: quarantinedPath, warnings: warnings);
+}
+
+/// P1-C2：把隔离的原库放回原位置（恢复失败时的补偿）。[quarantinedPath]
+/// 为 null 表示原位置本来就没有库文件，无需放回，返回 true。
+/// 放回失败返回 false（调用方须在错误里写明隔离文件路径）。
+Future<bool> _restoreQuarantinedDb(
+  String dbPath,
+  String? quarantinedPath,
+) async {
+  if (quarantinedPath == null) return true;
+  try {
+    await File(quarantinedPath).rename(dbPath);
+    for (final suffix in ['-wal', '-shm']) {
+      final side = File('$quarantinedPath$suffix');
+      if (side.existsSync()) {
+        try {
+          await side.rename('$dbPath$suffix');
+        } catch (_) {}
+      }
+    }
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
 extension AppDatabaseBackup on AppDatabase {
   /// 备份：把题库导出为 JSON 文本（恢复时校验后整体覆盖）。
   Future<String> exportBackupJson() async =>
