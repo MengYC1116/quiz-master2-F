@@ -1780,10 +1780,7 @@ class _StepCheck extends ConsumerWidget {
     if (m == null) return const SizedBox.shrink();
     final (question, sq, isPractice) = m;
     final scale = qmScaleOf(context);
-    final palette = DesignTokens.of(Theme.of(context).brightness);
     final graded = objectiveGradingAvailable(question);
-    final hasAnswer = question.hasValidStandardAnswer;
-    final showCheckConfirm = !graded && hasAnswer;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1821,16 +1818,6 @@ class _StepCheck extends ConsumerWidget {
             ],
           ),
         ),
-        if (showCheckConfirm) ...[
-          SizedBox(height: 12 * scale),
-          Text(
-            '对照标准答案和解析核对一下，确认后进入下一题。',
-            style: TextStyle(
-              fontSize: DesignTokens.captionFontSize,
-              color: palette.muted,
-            ),
-          ),
-        ],
         SizedBox(height: DesignTokens.reviewActsMarginTop * scale),
         if (isPractice) ...[
           _SessionActions(
@@ -2204,16 +2191,6 @@ class _SummaryCollectSection extends ConsumerWidget {
             ),
             for (final id in ungradedIds) row(id, isWrong: false),
           ],
-          SizedBox(height: 8 * scale),
-          // 2026-11-27 GPT 评审后跟进（§3-④）：只在有可加入的题时
-          // 显示一句短提示——专项练习的错不记成正式复习记录。
-          Text(
-            '加入后从下一次正式复习开始记录。',
-            style: TextStyle(
-              fontSize: DesignTokens.captionFontSize,
-              color: palette.muted,
-            ),
-          ),
           SizedBox(height: 8 * scale),
           QmButton(
             label: '加入复习',

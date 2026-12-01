@@ -2493,5 +2493,71 @@ void main() {
       );
       expect(scrollView.padding, EdgeInsets.zero);
     });
+
+    // P1-B1（必须修批 F）：无 OCR key 时首次进入收集页轻提示一次；
+    // 同一会话内再次进入不再提示。FakeRepo 未存 key（安全存储在
+    // 测试环境不可用，hasOcrApiKey 返回 false）。
+    // 注意：不用 pumpCollect——它结尾的 pumpAndSettle 在 FakeAsync 下
+    // 等不到安全存储通道回包（hasApiKey 的 Future 悬住），提示根本不弹；
+    // 这里用 runAsync 跑一段真实异步等通道落定，在提示还挂着时断言。
+    testWidgets('无 OCR key 时首次进入收集页提示一次', (tester) async {
+      const hintText =
+          '当前无 OCR key，题目将无识别文字，可在设置页填写 BigModel API Key';
+      CollectPage.resetNoOcrKeyHintForTest();
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      Future<void> pumpHintPage({Key? pageKey}) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.light(),
+            home: Scaffold(
+              body: CollectPage(
+                key: pageKey,
+                repo: FakeRepo([]),
+                onOpenOrganize: () {},
+              ),
+            ),
+          ),
+        );
+        // 首帧 + 异步查 key：查完才弹提示。安全存储通道在 widget 测试
+        // 的 FakeAsync 下不回包（hasApiKey 的 Future 悬住），须用
+        // runAsync 跑一段真实异步等它落定（生产走真实异步，无此问题）。
+        await tester.runAsync(() async {
+          await Future<void>.delayed(const Duration(milliseconds: 200));
+        });
+        await tester.pump();
+      }
+
+      await pumpHintPage();
+      expect(find.text(hintText), findsOneWidget);
+      // 消掉提示后再次进入同一会话不再提示。注意：SnackBar 的 4 秒
+      // 计时只在入场动画完成的那一帧后才开始，而动画完成状态只在
+      // 帧回调里才被处理——单次 pump(5s) 跳时间时动画状态不推进，
+      // 计时根本没开始；须先 pump 一帧让入场完成、再推 5 秒走完计时、
+      // 最后 pumpAndSettle 跑完退出动画。
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+      expect(find.byType(SnackBar), findsNothing);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light(),
+          home: Scaffold(
+            body: CollectPage(
+              key: const ValueKey('collect-again'),
+              repo: FakeRepo([]),
+              onOpenOrganize: () {},
+            ),
+          ),
+        ),
+      );
+      await tester.runAsync(() async {
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+      });
+      await tester.pump();
+      expect(find.text(hintText), findsNothing);
+    });
   });
 }

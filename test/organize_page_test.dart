@@ -1414,8 +1414,8 @@ void main() {
         tester.widget<QmChip>(find.widgetWithText(QmChip, 'B')).selected,
         isTrue,
       );
-      // 旧文字答案保留在本次编辑中，并有提示（不静默丢掉）。
-      expect(find.textContaining('文字答案“旧文字答案”已保留'), findsOneWidget);
+      // 旧文字答案保留在本次编辑中（E 包：灰色小字提示已删，保留本身不变）。
+      expect(find.textContaining('文字答案“旧文字答案”已保留'), findsNothing);
     });
 
     testWidgets('多选题：A–E 五位在 Wrap 内；点选后保存，答案为拼合字母', (tester) async {
@@ -1528,8 +1528,8 @@ void main() {
       await pumpOrganize(tester, repo: repo);
       await pickType(tester, '单项选择', '填空题');
       await openAnswerSection(tester);
-      // 题型切换后旧答案保留，有一句短提示（不静默丢掉）。
-      expect(find.textContaining('原答案已保留'), findsOneWidget);
+      // 题型切换后旧答案保留（E 包：灰色小字提示已删，保留本身不变）。
+      expect(find.textContaining('原答案已保留'), findsNothing);
       expect(answerField(), findsOneWidget);
       await pickType(tester, '填空题', '单项选择');
       expect(

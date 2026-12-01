@@ -2065,12 +2065,16 @@ class WrongbookNotifier extends Notifier<WrongbookState> {
   /// 批量加标签：`newName` 非空时先新建标签（与学科管理页同一禁令：
   /// 含 , 或 | 的标签名直接拦截，不入库）。`picked` 为空且无新建
   /// 时静默返回 null（不重读、不提示，与原来一致）。
+  /// P1-C1：整批一事务（见 [QuestionRepository.saveQuestionsBatch]，
+  /// 与批量删除 FR-37 同口径）——新标签与逐题保存同一事务，整体
+  /// 成功则 okN 全计，整体失败则 failed 全计、库里一道都不改
+  /// （新标签也不入库），不再是逐题事务 + 部分保存。
   Future<String?> batchAddTag({
     required Set<String> picked,
     String? newName,
   }) async {
     // D-42 + Stage 4：repo 入口处捕获一次；批量提交只发一个事件
-    //（scope 把新建标签与逐题保存的事件合并成一个）。
+    //（saveQuestionsBatch 成功后自发一次合并事件，不再另包 scope）。
     final repo = _repo;
     final allPicked = {...picked};
     if (newName != null && newName.isNotEmpty) {
@@ -2078,28 +2082,28 @@ class WrongbookNotifier extends Notifier<WrongbookState> {
       allPicked.add(newName);
     }
     if (allPicked.isEmpty) return null;
-    var okN = 0;
+    final toSave = <Question>[];
     var missing = 0;
+    for (final id in state.selected.toList()) {
+      final q = state.questionById(id);
+      if (q == null) {
+        missing++;
+        continue;
+      }
+      final merged = {...q.tags, ...allPicked}.toList();
+      toSave.add(q.copyWith(tags: merged));
+    }
+    var okN = 0;
     var failed = 0;
-    await DataChangeBus.instance.scope(() async {
-      if (newName != null && newName.isNotEmpty) {
-        await repo.addTag(newName);
-      }
-      for (final id in state.selected.toList()) {
-        final q = state.questionById(id);
-        if (q == null) {
-          missing++;
-          continue;
-        }
-        try {
-          final merged = {...q.tags, ...allPicked}.toList();
-          await repo.save(q.copyWith(tags: merged));
-          okN++;
-        } catch (_) {
-          failed++;
-        }
-      }
-    });
+    try {
+      await repo.saveQuestionsBatch(
+        toSave,
+        newTagName: (newName != null && newName.isNotEmpty) ? newName : null,
+      );
+      okN = toSave.length;
+    } catch (_) {
+      failed = toSave.length;
+    }
     state = state.copyWith(selected: const {});
     await load();
     return batchResultMessage('加标签', okN, missing, failed);
@@ -2108,131 +2112,136 @@ class WrongbookNotifier extends Notifier<WrongbookState> {
   /// 批量移入文件夹。`targetId` 由页面解析（下拉当前值）；
   /// 在文件夹里进来时是“移入”（离开当前文件夹），
   /// 在「全部题目」进来时是“加入”（保留原有文件夹）。
+  /// P1-C1：整批一事务，与批量删除 FR-37 同口径——整体成功则 okN
+  /// 全计，整体失败则 failed 全计、库里一道都不动。
   Future<String> batchMoveToFolder(String targetId) async {
     final target = state.folderById(targetId);
     if (target == null) return '目标文件夹找不到了';
     // D-42 + Stage 4：repo 入口处捕获一次；批量提交只发一个事件。
     final repo = _repo;
-    var okN = 0;
+    final toSave = <Question>[];
     var missing = 0;
-    var failed = 0;
     var skipped = 0;
-    await DataChangeBus.instance.scope(() async {
-      for (final id in state.selected.toList()) {
-        final q = state.questionById(id);
-        if (q == null) {
-          missing++;
-          continue;
-        }
-        // 跨学科勾选（从错因/知识点筛选进的跨学科列表）：目标文件夹
-        // 是当前科的，其他科的题移不进去，计入跳过并提示（SR-P2-41），
-        // 不再静默清空选择。
-        if (q.subjectId != target.subjectId) {
-          skipped++;
-          continue;
-        }
-        try {
-          var ids = q.folderIds.toList();
-          if (state.folderId != null) ids.remove(state.folderId);
-          if (!ids.contains(target.id)) ids.add(target.id);
-          await repo.save(q.copyWith(folderIds: ids));
-          okN++;
-        } catch (_) {
-          failed++;
-        }
+    for (final id in state.selected.toList()) {
+      final q = state.questionById(id);
+      if (q == null) {
+        missing++;
+        continue;
       }
-    });
+      // 跨学科勾选（从错因/知识点筛选进的跨学科列表）：目标文件夹
+      // 是当前科的，其他科的题移不进去，计入跳过并提示（SR-P2-41），
+      // 不再静默清空选择。
+      if (q.subjectId != target.subjectId) {
+        skipped++;
+        continue;
+      }
+      var ids = q.folderIds.toList();
+      if (state.folderId != null) ids.remove(state.folderId);
+      if (!ids.contains(target.id)) ids.add(target.id);
+      toSave.add(q.copyWith(folderIds: ids));
+    }
+    var okN = 0;
+    var failed = 0;
+    try {
+      await repo.saveQuestionsBatch(toSave);
+      okN = toSave.length;
+    } catch (_) {
+      failed = toSave.length;
+    }
     state = state.copyWith(selected: const {});
     await load();
     return batchResultMessage('移入文件夹', okN, missing, failed, skipped: skipped);
   }
 
+  /// P1-C1：整批一事务，与批量删除 FR-37 同口径。
   Future<String?> batchMoveOut() async {
     if (state.folderId == null) return null;
     // D-42 + Stage 4：repo 入口处捕获一次；批量提交只发一个事件。
     final repo = _repo;
-    var okN = 0;
+    final toSave = <Question>[];
     var missing = 0;
-    var failed = 0;
-    await DataChangeBus.instance.scope(() async {
-      for (final id in state.selected.toList()) {
-        final q = state.questionById(id);
-        if (q == null) {
-          missing++;
-          continue;
-        }
-        if (!q.folderIds.contains(state.folderId)) {
-          okN++;
-          continue;
-        }
-        try {
-          await repo.save(
-            q.copyWith(
-              folderIds: q.folderIds.where((x) => x != state.folderId).toList(),
-            ),
-          );
-          okN++;
-        } catch (_) {
-          failed++;
-        }
+    var okN = 0;
+    for (final id in state.selected.toList()) {
+      final q = state.questionById(id);
+      if (q == null) {
+        missing++;
+        continue;
       }
-    });
+      if (!q.folderIds.contains(state.folderId)) {
+        okN++;
+        continue;
+      }
+      toSave.add(
+        q.copyWith(
+          folderIds: q.folderIds.where((x) => x != state.folderId).toList(),
+        ),
+      );
+    }
+    var failed = 0;
+    try {
+      await repo.saveQuestionsBatch(toSave);
+      okN += toSave.length;
+    } catch (_) {
+      failed = toSave.length;
+    }
     state = state.copyWith(selected: const {});
     await load();
     return batchResultMessage('移出文件夹', okN, missing, failed);
   }
 
+  /// P1-C1：整批一事务，与批量删除 FR-37 同口径。
   Future<String> batchFavorite() async {
     // D-42 + Stage 4：repo 入口处捕获一次；批量提交只发一个事件。
     final repo = _repo;
-    var okN = 0;
+    final toSave = <Question>[];
     var missing = 0;
-    var failed = 0;
-    await DataChangeBus.instance.scope(() async {
-      for (final id in state.selected.toList()) {
-        final q = state.questionById(id);
-        if (q == null) {
-          missing++;
-          continue;
-        }
-        if (q.isFavorite) {
-          okN++;
-          continue;
-        }
-        try {
-          await repo.toggleFavorite(q);
-          okN++;
-        } catch (_) {
-          failed++;
-        }
+    var okN = 0;
+    for (final id in state.selected.toList()) {
+      final q = state.questionById(id);
+      if (q == null) {
+        missing++;
+        continue;
       }
-    });
+      if (q.isFavorite) {
+        okN++;
+        continue;
+      }
+      toSave.add(q.copyWith(isFavorite: true));
+    }
+    var failed = 0;
+    try {
+      await repo.saveQuestionsBatch(toSave);
+      okN += toSave.length;
+    } catch (_) {
+      failed = toSave.length;
+    }
     state = state.copyWith(selected: const {});
     await load();
     return batchResultMessage('收藏', okN, missing, failed);
   }
 
+  /// P1-C1：整批一事务，与批量删除 FR-37 同口径。
   Future<String> batchArchive() async {
     // D-42 + Stage 4：repo 入口处捕获一次；批量提交只发一个事件。
     final repo = _repo;
-    var okN = 0;
+    final toSave = <Question>[];
     var missing = 0;
-    var failed = 0;
-    await DataChangeBus.instance.scope(() async {
-      for (final id in state.selected.toList()) {
-        final q = state.questionById(id);
-        if (q == null) {
-          missing++;
-          continue;
-        }
-        try {
-          await repo.archive(q);
-          okN++;
-        } catch (_) {
-          failed++;
-        }
+    for (final id in state.selected.toList()) {
+      final q = state.questionById(id);
+      if (q == null) {
+        missing++;
+        continue;
       }
-    });
+      toSave.add(q.copyWith(isArchived: true));
+    }
+    var okN = 0;
+    var failed = 0;
+    try {
+      await repo.saveQuestionsBatch(toSave);
+      okN = toSave.length;
+    } catch (_) {
+      failed = toSave.length;
+    }
     state = state.copyWith(selected: const {});
     await load();
     return batchResultMessage('归档', okN, missing, failed);

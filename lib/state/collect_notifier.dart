@@ -998,7 +998,12 @@ class CollectNotifier extends Notifier<CollectState> {
       );
       if (result.usedFallback) {
         // §1.3：模型失败不落占位框，只提示手动框选，原有框保持不动。
-        detectError = result.error ?? '自动框不可用，请手动框选';
+        // P0-1：模型缺失时首次失败给一次明确提示（每会话一次，
+        // 与修框编辑器内的提示共用同一标记，不重复弹）。
+        detectError =
+            yolo.modelMissing && yolo.consumeModelMissingHint()
+            ? YoloOnnxService.modelMissingHint
+            : result.error ?? '自动框不可用，请手动框选';
       } else {
         detected = result.boxes
             .map((b) => rotateBoxToRotatedPage(b, pageRotation))

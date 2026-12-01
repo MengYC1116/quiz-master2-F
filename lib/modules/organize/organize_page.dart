@@ -1315,21 +1315,6 @@ class _OrganizeViewState extends ConsumerState<_OrganizeView> {
     );
   }
 
-  Widget _helperText(String text) {
-    final palette = DesignTokens.of(Theme.of(context).brightness);
-    return Padding(
-      padding: const EdgeInsets.only(top: 4),
-      child: Text(
-        text,
-        style: TextStyle(
-          fontSize: DesignTokens.organizeFieldFontSize,
-          color: palette.muted,
-          height: 1.55,
-        ),
-      ),
-    );
-  }
-
   Widget _inlineAddBox({required Widget child}) {
     final scale = qmScaleOf(context);
     final palette = DesignTokens.of(Theme.of(context).brightness);
@@ -1835,8 +1820,7 @@ class _OrganizeViewState extends ConsumerState<_OrganizeView> {
   /// - 其他题型与“待确认”：只留文字答案框（多行 maxLines 5，
   ///   超高出滚动条、有高度上限不无限撑高页面），不显示字母按钮。
   /// - 题型切换不删除已有答案：旧值保留在本次编辑中（表单值与
-  ///   控制器都不清），只提示不兼容、改回原题型可恢复。
-  ///   （单选/判断保留的文字答案、非选择题保留的正确答案各有提示。）
+  ///   控制器都不清），改回原题型可恢复。
   Widget _answerSection(Question q, OrganizeState st) {
     final isChoice = isChoiceQuestionType(st.questionType);
     // 十四批 M3：选项标签确认编辑器（答案区内；只在选择/判断题型渲染）。
@@ -1902,32 +1886,11 @@ class _OrganizeViewState extends ConsumerState<_OrganizeView> {
       children: [
         // 十四批 M3：待重新核对时答案区不再把旧文本当有效答案展示
         //（旧答案若还在文本框里，那是 P1-A 的待核对草稿，见题型区提示）。
-        // 2026-11-27 GPT 评审后跟进（§3-①）：只在待核对态显示一句
-        // 短提示——改标签后未确认就保存会清空旧答案，事先必须告知。
-        if (q.answerPendingRecheck)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: _helperText(
-              '改过选项标签，需重新确认答案再保存，否则旧答案会被清空。',
-            ),
-          ),
         if (isChoice) ...[
           optionEditor,
           // 单选/判断：控制器里若还有文字答案（之前填的或多选切过来
-          // 的），保留并提示——当前题型答案以字母按钮为准，改回其
+          // 的），保留——当前题型答案以字母按钮为准，改回其
           // 他题型可继续用。多选不提示：点选结果本身就是答案文本。
-          if (st.questionType == 'choice_single' ||
-              st.questionType == 'true_false')
-            ListenableBuilder(
-              listenable: _answerCtrl,
-              builder: (context, _) {
-                final retained = _answerCtrl.text.trim();
-                if (retained.isEmpty) return const SizedBox.shrink();
-                return _helperText(
-                  '文字答案“$retained”已保留，改回其他题型可继续用。',
-                );
-              },
-            ),
         ] else ...[
           _fieldLabel('答案'),
           TextField(
@@ -1936,14 +1899,8 @@ class _OrganizeViewState extends ConsumerState<_OrganizeView> {
             minLines: 1,
             decoration: const InputDecoration(hintText: '还没想好可留空'),
           ),
-          // 非选择题/待确认：表单里若还有之前选定的正确答案，保留
-          // 并提示——改回单选/判断可恢复，保存后按新题型处理。
-          // 2026-11-27 GPT 评审后跟进（§3-②）：只在题型切换后
-          // 显示一句短提示，不作常驻说明。
-          if (st.correctOption != null && st.correctOption!.isNotEmpty)
-            _helperText(
-              '原答案已保留，改回原题型可恢复；保存后按当前题型处理。',
-            ),
+          // 非选择题/待确认：表单里若还有之前选定的正确答案，保留——
+          // 改回单选/判断可恢复，保存后按新题型处理。
         ],
         const SizedBox(height: 12),
         _fieldLabel('解析'),
@@ -2808,20 +2765,19 @@ class _QueuePopupState extends State<_QueuePopup> {
                                   ),
                                   onChanged: (v) => setState(() => _search = v),
                                 ),
-                                Padding(
-                                  padding: EdgeInsets.only(top: 3 * scale),
-                                  child: Text(
-                                    _search.isEmpty
-                                        ? '搜题名、学科、试卷（来源），不搜题干'
-                                        : '搜题名、学科、试卷（来源），不搜题干 · 搜到 ${filtered.length} 道',
-                                    style: TextStyle(
-                                      fontSize: 11.5,
-                                      color: palette.muted,
-                                      height: 1.4,
+                                if (_search.isNotEmpty)
+                                  Padding(
+                                    padding: EdgeInsets.only(top: 3 * scale),
+                                    child: Text(
+                                      '搜到 ${filtered.length} 道',
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        color: palette.muted,
+                                        height: 1.4,
+                                      ),
+                                      overflow: TextOverflow.ellipsis,
                                     ),
-                                    overflow: TextOverflow.ellipsis,
                                   ),
-                                ),
                               ],
                             ),
                           ),

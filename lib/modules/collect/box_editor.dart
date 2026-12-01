@@ -206,7 +206,6 @@ class _BoxEditorDialogState extends State<_BoxEditorDialog> {
   String? _selectedId;
   QuestionBox? _pendingBox;
   Offset? _pendingStart;
-  bool _helpOpen = false;
 
   /// D-102：框重叠横幅是否被收起成右上角小红点（仅本次重叠有效；
   /// 重叠消除后复位，下次再重叠默认重新展开，见 build 里的复位）。
@@ -489,7 +488,17 @@ class _BoxEditorDialogState extends State<_BoxEditorDialog> {
       page: page,
     );
     if (!mounted || page != _currentPage) return;
-    if (result.usedFallback) return;
+    if (result.usedFallback) {
+      // P0-1：模型缺失时每会话只提示一次（文案见
+      // YoloOnnxService.modelMissingHint），其余失败仍静默、只手动框选。
+      if (widget.yoloService.modelMissing &&
+          widget.yoloService.consumeModelMissingHint()) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(YoloOnnxService.modelMissingHint)),
+        );
+      }
+      return;
+    }
     setState(() {
       final rotated = result.boxes
           .map((b) => rotateBoxToRotatedPage(b, _rotationsByPage[page] ?? 0))
@@ -541,9 +550,15 @@ class _BoxEditorDialogState extends State<_BoxEditorDialog> {
     );
     if (!mounted) return;
     if (result.usedFallback) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(result.error ?? '自动框不可用，请手动框选')));
+      // P0-1：模型缺失时首次失败给一次明确提示（每会话一次），
+      // 之后再失败只显示通用原因，不反复弹模型提示。
+      final message =
+          widget.yoloService.modelMissing &&
+              widget.yoloService.consumeModelMissingHint()
+          ? YoloOnnxService.modelMissingHint
+          : result.error ?? '自动框不可用，请手动框选';
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
       return;
     }
     setState(() {
@@ -584,9 +599,15 @@ class _BoxEditorDialogState extends State<_BoxEditorDialog> {
     );
     if (!mounted) return;
     if (result.usedFallback) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(result.error ?? '自动框不可用，请手动框选')));
+      // P0-1：模型缺失时首次失败给一次明确提示（每会话一次），
+      // 之后再失败只显示通用原因，不反复弹模型提示。
+      final message =
+          widget.yoloService.modelMissing &&
+              widget.yoloService.consumeModelMissingHint()
+          ? YoloOnnxService.modelMissingHint
+          : result.error ?? '自动框不可用，请手动框选';
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
       return;
     }
     // 逐个目标框做 IoU 匹配：与当前框重叠度最大的自动框才是这道题。
@@ -1051,27 +1072,6 @@ class _BoxEditorDialogState extends State<_BoxEditorDialog> {
                 ],
               ),
               SizedBox(height: 6 * scale),
-              QmFoldSection(
-                title: '操作说明',
-                variant: QmFoldVariant.detail,
-                expanded: _helpOpen,
-                onToggle: () => setState(() => _helpOpen = !_helpOpen),
-                child: Text(
-                  // FR-04(a)：重框模式的操作说明不写画新框（禁画新框）。
-                  // P6(b) 空框例外：还没有框时可以右键拖出一个框，
-                  // 画出框后就不能再画新框；非空文案一字不动。
-                  widget.mode == BoxEditorMode.rework
-                      ? _boxes.isEmpty
-                          ? '点一下选这道题的框 · 拖框移动 · 拖边/角缩放 · 框只能拖动/缩放，不旋转，还没有框时可以右键拖出一个框，画出框后就不能再画新框 · 改乱了点「恢复自动框」回到原来的自动框 · 两道题的框重叠时确认会被拦下，先调开再确认 · 滚轮在图上以指针为中心缩放（不滚动）、在图外滚动 · 左键拖动平移图片 · 确认时只点下方「确认重新框选」按钮'
-                          : '点一下选这道题的框 · 拖框移动 · 拖边/角缩放 · 框只能拖动/缩放，不旋转，也不能再画新框 · 改乱了点「恢复自动框」回到原来的自动框 · 两道题的框重叠时确认会被拦下，先调开再确认 · 滚轮在图上以指针为中心缩放（不滚动）、在图外滚动 · 左键拖动平移图片 · 确认时只点下方「确认重新框选」按钮'
-                      : '点一下选题级框 · 拖框移动 · 拖边/角缩放 · 框只能拖动/缩放，不旋转 · 改乱了点「恢复自动框」回到原来的自动框 · 「旋转整页」把整页图片转 90°（框跟着转） · 框的边界按本页图片的实际大小算：图片有多大，画框就多大，拖动 / 缩放 / 新画框都不能超出这张图，框大小不限 · 切页不丢框：每页的框都留着，切回来还在，点「确认修框」才一起提交 · 两道题的框重叠时确认会被拦下，先调开再确认 · 滚轮在图上以指针为中心缩放（不滚动）、在图外滚动 · 左键拖动平移图片 · 右键拖出新框（起点落在框上也能画，不拖框），松开即生成题级框、右键单击取消 · 确认时只点下方「确认修框」按钮',
-                  style: TextStyle(
-                    fontSize: DesignTokens.bodySmallFontSize,
-                    color: palette.ink2,
-                    height: DesignTokens.bodyLineHeight,
-                  ),
-                ),
-              ),
               if (widget.mode == BoxEditorMode.rework)
                 const QmBanner(
                   tone: QmBannerTone.info,
