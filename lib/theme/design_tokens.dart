@@ -72,6 +72,8 @@ class AppPalette {
     required this.otherInk,
     required this.badgeSelectedBg,
     required this.badgeSelectedFg,
+    required this.highlightBg,
+    required this.highlightInk,
     required this.shadow,
     required this.paperDots,
   });
@@ -128,6 +130,8 @@ class AppPalette {
   // ="page"] .bdg`）：亮色 #FFFFFF / #175CD3，深色 #D5DBE4 / #33465A。
   final Color badgeSelectedBg;
   final Color badgeSelectedFg;
+  final Color highlightBg; // P1-G3：搜索关键词命中高亮底色
+  final Color highlightInk; // P1-G3：搜索关键词命中高亮文字色
   final List<BoxShadow> shadow; // --shadow
   final Color paperDots; // 纸纹微点（HTML body 背景点纹的近似色）
 }
@@ -227,6 +231,8 @@ class DesignTokens {
     otherInk: Color(0xFF47556B),
     badgeSelectedBg: Color(0xFFFFFFFF),
     badgeSelectedFg: Color(0xFF175CD3),
+    highlightBg: Color(0xFFFFF1B8),
+    highlightInk: Color(0xFF17233B),
     shadow: [
       BoxShadow(
         offset: Offset(0, 2),
@@ -293,6 +299,8 @@ class DesignTokens {
     otherInk: Color(0xFFC3CBD6),
     badgeSelectedBg: Color(0xFFD5DBE4),
     badgeSelectedFg: Color(0xFF33465A),
+    highlightBg: Color(0xFF5C4B16),
+    highlightInk: Color(0xFFFFF3C4),
     shadow: [
       BoxShadow(
         offset: Offset(0, 2),

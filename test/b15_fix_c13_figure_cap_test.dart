@@ -20,9 +20,7 @@ void main() {
     late Directory figureDir;
 
     setUp(() async {
-      tempRoot = Directory(
-        '${Directory.current.path}/../flutter-test-tmp/fix-c13-t0',
-      )..createSync(recursive: true);
+      tempRoot = Directory.systemTemp.createTempSync('qm2-fix-c13-');
       figureDir = Directory('${tempRoot.path}/figures')..createSync();
     });
 

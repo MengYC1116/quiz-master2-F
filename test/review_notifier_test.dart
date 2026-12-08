@@ -628,6 +628,25 @@ void main() {
       expect(repo.attempts.length, 1);
     });
 
+    test('P1-C3 多题会话答完前题后跳过最后一题，直接 defer 并收工，不原地重复', () async {
+      final repo = _reviewRepo();
+      final container = _container(repo);
+      final notifier = container.read(reviewProvider.notifier);
+      await _seedDueCards(container, ['q1', 'q2']);
+      await notifier.load();
+      await notifier.startSession();
+      await _walkAndCommit(notifier);
+      var s = container.read(reviewProvider);
+      expect(s.currentSessionQuestion.questionId, 'q2');
+      expect(s.sessionIndex, 1);
+      await notifier.skipCurrent();
+      await _waitFor(container, (st) => st.showSummary);
+      s = container.read(reviewProvider);
+      expect(s.showSummary, isTrue);
+      expect(s.sumSkipped, 1);
+      expect(s.sumDeferred, 1);
+    });
+
     test('暂停后断点续治：继续解决回到中断的题', () async {
       final repo = _reviewRepo();
       final container = _container(repo);

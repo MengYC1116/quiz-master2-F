@@ -1,4 +1,7 @@
-# quiz-master2 模块边界划分
+# quiz-master2 模块边界划分（历史初期设计归档）
+
+> **⚠️ 历史文档说明**：本文为早期 v2 设计初稿归档（当时尚未落地 FSRS-6、OCR、PDF/Word 导出与 Riverpod 状态层），现行模块结构、数据流与分层边界请以 [代码地图.md](file:///d:/quiz-master2-F/docs/代码地图.md) 与 [decision-log.md](file:///d:/quiz-master2-F/docs/decision-log.md)（含 D-268）为准。
+
 每个页面一个独立模块 · 8 个模块 / 9 个页面 / 9 条路由
 已确认的 7 页写详细边界；未确认的 1 个模块（学科管理与设置，两条路由）先划边界、列待确认点，确认一页补一页，不动其他模块。
 

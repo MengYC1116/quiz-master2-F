@@ -817,8 +817,11 @@ void main() {
     addTearDown(container.dispose);
     notifier.openList(subjectId: 'math', folderId: null);
     notifier.update((s) => s.copyWith(selected: {'q1', 'q2', 'q3'}));
-    // FSRS 全量迁移包2：判定只看池——q2 预先入池（错因记录状态
-    // 不再影响判定）；q1、q3 不在池，加入。
+    // FSRS 全量迁移包2 + P1-C1：q2 预先入池且 reviewJoined=true（已在复习中）；
+    // q1、q3 不在池，加入。
+    final idxQ2 = repo.questions.indexWhere((q) => q.id == 'q2');
+    repo.questions[idxQ2] = repo.questions[idxQ2].copyWith(reviewJoined: true);
+    await notifier.load();
     final scheduler = container.read(reviewSchedulerProvider);
     await scheduler.initializeQuestion('q2');
     final r = await notifier.batchJoinReviewSelected();
@@ -829,7 +832,7 @@ void main() {
     expect(repo.questions.firstWhere((q) => q.id == 'q3').reviewJoined, isTrue);
     expect(
       repo.questions.firstWhere((q) => q.id == 'q2').reviewJoined,
-      isFalse,
+      isTrue,
     );
   });
 

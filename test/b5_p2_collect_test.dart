@@ -1294,6 +1294,9 @@ class _CollectFakeRepo extends QuestionRepository {
 
   @override
   Future<void> deleteCollectTask(String id) async {}
+
+  @override
+  Future<Set<int>> splitSourcePagesFor(String sourcePath) async => const {};
 }
 
 Future<void> _pumpCollect(WidgetTester tester, {required _CollectFakeRepo repo}) async {

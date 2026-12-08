@@ -110,7 +110,9 @@ void main() {
         store: InMemoryCardStore(),
       );
       final q1 = _bq('q1'); // 不在池 → 加入
-      final q2 = _bq('q2', causes: const ['方法不会']); // 已在池 → 跳过
+      // D-268 / P1-C1：已在池且 reviewJoined=true → 跳过；曾在池但取消
+      // 加入（reviewJoined=false）时再次加入会把 reviewJoined 翻回 true。
+      final q2 = _bq('q2', joined: true, causes: const ['方法不会']); // 已在池且已加入 → 跳过
       final q3 = _bq('q3', causes: const []); // 无错因、不在池 → 加入
       final q4 = _bq('q4', causes: const ['概念不清', '计算错误']); // 不在池 → 加入
       final q5 = _bq('q5', causes: const ['审题失误']); // 不在池 → 加入
@@ -138,7 +140,7 @@ void main() {
       Question byId(String id) =>
           repo.questions.firstWhere((q) => q.id == id);
       expect(byId('q1').reviewJoined, isTrue);
-      expect(byId('q2').reviewJoined, isFalse);
+      expect(byId('q2').reviewJoined, isTrue);
       expect(byId('q3').reviewJoined, isTrue);
       expect(byId('q4').reviewJoined, isTrue);
       expect(byId('q5').reviewJoined, isTrue);

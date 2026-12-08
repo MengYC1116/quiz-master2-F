@@ -503,11 +503,21 @@ class FsrsReviewScheduler implements ReviewScheduler {
 
   @override
   Future<List<String>> getDueQuestions(DateTime now) async {
-    final nowUtc = now.toUtc();
+    // P1-C2（D-268）：按本地日历日界判定到期——card.due 落入 [now] 所在本地
+    // 日历日（严格早于本地次日 00:00）即视为今日可复习，与复习列表
+    // `fsrsListBucketFor`（今日到期/逾期）及 Anki 习惯 100% 一致。
+    final at = now.isUtc ? now.toLocal() : now;
+    final tomorrowLocal = DateTime(
+      at.year,
+      at.month,
+      at.day,
+    ).add(const Duration(days: 1));
     final all = await store.loadAll();
     final due = all
         .where(
-          (c) => c.firstReviewedAt != null && !c.card.due.isAfter(nowUtc),
+          (c) =>
+              c.firstReviewedAt != null &&
+              c.card.due.toLocal().isBefore(tomorrowLocal),
         )
         .toList()
       ..sort((a, b) {

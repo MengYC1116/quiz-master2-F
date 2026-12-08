@@ -1,6 +1,5 @@
 import '../data/database.dart';
 import '../data/data_change_events.dart';
-import '../data/p3_review_entries.dart';
 import '../data/p4_new_release.dart';
 import '../data/review_engine.dart';
 import '../data/review_scheduler.dart';
@@ -148,6 +147,19 @@ class QuestionRepository {
     }
   }
 
+  /// P1-J6：单题 attempts（详情页状态卡专用）。
+  Future<List<AttemptData>> attemptsForQuestion(String questionId) async {
+    try {
+      if (runtimeType == QuestionRepository) {
+        return await _db.attemptsForQuestion(questionId);
+      }
+      final all = await loadAllAttempts();
+      return [for (final a in all) if (a.questionId == questionId) a];
+    } catch (_) {
+      return const [];
+    }
+  }
+
   /// P3：三个加题入口 + 详情页“加入复习”共用的 FSRS 入池批量方法。
   ///
   /// 逐题走同一 [ReviewScheduler.initializeQuestion]：已在池的题
@@ -173,7 +185,19 @@ class QuestionRepository {
     for (final q in questions) {
       if (!seen.add(q.id)) continue;
       if (pooled.contains(q.id)) {
-        skipped++;
+        if (!q.reviewJoined) {
+          // P1-C1：之前被「取消加入复习」停掉的题（FSRS 卡仍在池、但
+          // review_joined=false），批量重加时须翻回 review_joined=true 并
+          // 保留原 FSRS 卡片状态。
+          try {
+            await setReviewJoinedFlag(q, true);
+            added++;
+          } catch (_) {
+            failed++;
+          }
+        } else {
+          skipped++;
+        }
         continue;
       }
       try {
@@ -294,20 +318,27 @@ class QuestionRepository {
     final at = now ?? DateTime.now();
     final cards = await scheduler.loadAllCards();
     final questions = await all(includeArchived: true);
-    final archivedIds = {
+    // P1-C1：与 _buildDueSessionQuestions 100% 同源——只有本地存在且
+    // isOrganized && !isArchived && reviewJoined 的题才计入可释放/可到期；
+    // 剔除已取消复习、未整理、已归档与已删孤儿卡。
+    final eligibleIds = {
       for (final q in questions)
-        if (q.isArchived) q.id,
+        if (q.isOrganized && !q.isArchived && q.reviewJoined) q.id,
+    };
+    final excludedIds = {
+      for (final c in cards)
+        if (!eligibleIds.contains(c.questionId)) c.questionId,
     };
     return planNewRelease(
       cards: cards,
-      archivedIds: archivedIds,
+      archivedIds: excludedIds,
       dailyNewLimit: dailyNewLimit,
       todayLocalDate: localDateString(at),
     );
   }
 
-  /// P4：FSRS 真正到期的题（getDueQuestions 已隔离未释放新卡，
-  /// 这里只再滤掉归档题——归档题保留卡片，但不进到期队列）。
+  /// P4：FSRS 真正到期的题（与 `_buildDueSessionQuestions` 100% 同源：
+  /// 剔除已归档、已取消复习、未整理以及库里已不存在的孤儿卡）。
   /// 读不到时返回空列表，不抛错（到期标记是锦上添花，不拖垮列表）。
   Future<List<String>> fsrsDueQuestionIds({
     required ReviewScheduler scheduler,
@@ -315,15 +346,20 @@ class QuestionRepository {
   }) async {
     try {
       final due = await scheduler.getDueQuestions(now ?? DateTime.now());
-      final questions = await all(includeArchived: true);
-      final archivedIds = {
-        for (final q in questions)
-          if (q.isArchived) q.id,
-      };
-      return activePoolIds(
-        poolIds: due.toSet(),
-        archivedIds: archivedIds,
-      ).toList()..sort((a, b) => due.indexOf(a).compareTo(due.indexOf(b)));
+      final Map<String, String> activeMap;
+      if (runtimeType == QuestionRepository) {
+        activeMap = await _db.activeReviewQuestionSubjectMap();
+      } else {
+        final questions = await all(includeArchived: true);
+        activeMap = {
+          for (final q in questions)
+            if (q.isOrganized && !q.isArchived && q.reviewJoined) q.id: q.subjectId,
+        };
+      }
+      return [
+        for (final id in due)
+          if (activeMap.containsKey(id)) id,
+      ];
     } catch (_) {
       return const [];
     }
@@ -342,11 +378,27 @@ class QuestionRepository {
     DateTime? now,
   }) async {
     try {
-      final dueIds = await fsrsDueQuestionIds(scheduler: scheduler, now: now);
-      final questions = await all(includeArchived: true);
-      final subjectByQuestionId = {
-        for (final q in questions) q.id: q.subjectId,
-      };
+      final due = await scheduler.getDueQuestions(now ?? DateTime.now());
+      final Map<String, String> subjectByQuestionId;
+      final Set<String> eligibleIds;
+      if (runtimeType == QuestionRepository) {
+        final activeMap = await _db.activeReviewQuestionSubjectMap();
+        subjectByQuestionId = activeMap;
+        eligibleIds = activeMap.keys.toSet();
+      } else {
+        final questions = await all(includeArchived: true);
+        subjectByQuestionId = {
+          for (final q in questions) q.id: q.subjectId,
+        };
+        eligibleIds = {
+          for (final q in questions)
+            if (q.isOrganized && !q.isArchived && q.reviewJoined) q.id,
+        };
+      }
+      final dueIds = [
+        for (final id in due)
+          if (eligibleIds.contains(id)) id,
+      ];
       final subjectsList = await subjects();
       return fsrsDueCountsBySubjectPure(
         dueIds: dueIds,
@@ -463,6 +515,9 @@ class QuestionRepository {
 
   /// 待整理题数（左导航整理角标）：未确认整理且未归档。
   Future<int> pendingOrganizeCount() async {
+    if (runtimeType == QuestionRepository) {
+      return _db.pendingOrganizeCount();
+    }
     final list = await all();
     return list.where((q) => !q.isOrganized && !q.isArchived).length;
   }
@@ -470,6 +525,15 @@ class QuestionRepository {
   /// 待整理题数（按学科）。键按库里的 subjects 表取（B2：新学科也要
   /// 有计数键；口径本身不变）。
   Future<Map<String, int>> pendingOrganizeBySubject() async {
+    if (runtimeType == QuestionRepository) {
+      final results = await Future.wait([
+        _db.pendingOrganizeBySubject(),
+        this.subjects(),
+      ]);
+      final counts = results[0] as Map<String, int>;
+      final subjectsList = results[1] as List<Subject>;
+      return {for (final s in subjectsList) s.id: counts[s.id] ?? 0};
+    }
     final list = await all();
     final subjects = await this.subjects();
     final map = <String, int>{};
@@ -501,6 +565,27 @@ class QuestionRepository {
   /// 用它的版本当令牌会把表单的旧题干整行覆盖回去）。
   Future<void> save(Question q, {SaveToken? token}) async =>
       _db.upsertQuestion(q, token: token);
+
+  /// P1-F3：查某源文件已落库拆出题的页码集合。
+  Future<Set<int>> splitSourcePagesFor(String sourcePath) =>
+      _db.splitSourcePagesFor(sourcePath);
+
+  /// P1-E1（SR3-10）：切片自愈的局部列更新（不覆盖并发编辑的其余字段）。
+  Future<void> applyHealedSlice({
+    required String questionId,
+    required String slicePath,
+    required int sliceWidth,
+    required int sliceHeight,
+    String? expectedOcrRaw,
+    String? staleOcrRaw,
+  }) => _db.applyHealedSlice(
+    questionId: questionId,
+    slicePath: slicePath,
+    sliceWidth: sliceWidth,
+    sliceHeight: sliceHeight,
+    expectedOcrRaw: expectedOcrRaw,
+    staleOcrRaw: staleOcrRaw,
+  );
 
   Future<void> delete(Question q) async => _db.deleteQuestion(q.id);
 

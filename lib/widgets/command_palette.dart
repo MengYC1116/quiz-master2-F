@@ -24,6 +24,7 @@ import '../data/repository.dart';
 import '../data/review_scheduler.dart';
 import '../models/models.dart';
 import '../state/wrongbook_notifier.dart';
+import '../theme/design_tokens.dart';
 
 /// 命令面板是否正打开（app 层 Ctrl+K 监听用：面板已开时不再叠开一层）。
 class CommandPalette extends StatefulWidget {
@@ -164,27 +165,92 @@ class _CommandPaletteState extends State<CommandPalette> {
     List<_PaletteGroup> groups = const [];
     try {
       final repo = widget.repo;
-      final subjects = await repo.subjects();
-      final questions = await repo.all(includeArchived: true);
-      final folders = await repo.folders();
-      final exams = await repo.exams();
-      final tags = await repo.tags();
-      final kps = await repo.knowledgePoints();
-      final records = await repo.causeRecords();
-      final saved = await repo.savedSearches();
-      final byQ = <String, List<CauseRecord>>{};
-      for (final r in records) {
-        (byQ[r.questionId] ??= []).add(r);
+      final results = await Future.wait([
+        repo.subjects(),
+        repo.all(includeArchived: true),
+        repo.folders(),
+        repo.exams(),
+        repo.tags(),
+        repo.knowledgePoints(),
+        repo.savedSearches(),
+        repo.fsrsPoolQuestionIds(),
+      ]);
+      final subjects = results[0] as List<Subject>;
+      final questions = results[1] as List<Question>;
+      final folders = results[2] as List<Folder>;
+      final exams = results[3] as List<Exam>;
+      final tags = results[4] as List<String>;
+      final kps = results[5] as List<KnowledgePoint>;
+      final saved = results[6] as List<SavedSearch>;
+      final poolIds = results[7] as Set<String>;
+
+      final subjectNames = {for (final s in subjects) s.id: s.name};
+      String subjectName(String id) => subjectNames[id] ?? '';
+
+      // P1-J3：单遍 O(Q) 扫描算出所有文件夹/错因/知识点/标签/试卷计数，
+      // 避免为每个条目全量跑一次 filteredAll()；仅「我的查找」带复合条件时走通用计数。
+      final folderChildren = <String, List<String>>{};
+      for (final f in folders) {
+        final pid = f.parentId;
+        if (pid != null) {
+          (folderChildren[pid] ??= []).add(f.id);
+        }
       }
-      String subjectName(String id) => subjects
-          .where((s) => s.id == id)
-          .map((s) => s.name)
-          .firstOrNull ?? '';
-      // FSRS 全量迁移包 4：hint 计数要 FSRS 数据（复习状态筛选的
-      // 条目与点进去看到的结果数同一口径）；读不到按空表。
-      final poolIds = await repo.fsrsPoolQuestionIds();
+      final folderDescendantCache = <String, Set<String>>{};
+      Set<String> descendantsOf(String folderId) {
+        return folderDescendantCache.putIfAbsent(folderId, () {
+          final result = <String>{folderId};
+          final stack = <String>[folderId];
+          while (stack.isNotEmpty) {
+            final cur = stack.removeLast();
+            for (final child in folderChildren[cur] ?? const <String>[]) {
+              if (result.add(child)) stack.add(child);
+            }
+          }
+          return result;
+        });
+      }
+
+      final folderSubtreeById = {
+        for (final f in folders) f.id: descendantsOf(f.id),
+      };
+      final folderCounts = <String, int>{};
+      final causeCounts = <String, int>{};
+      final kpCounts = <String, int>{};
+      final tagCounts = <String, int>{};
+      final examCounts = <String, int>{};
+      final causes = <String>{...ErrorTypes.fixed};
+
+      // 与 WrongbookState.filteredAll() 在 list 视图下同口径：isOrganized && !isArchived。
+      for (final q in questions) {
+        if (!q.isOrganized || q.isArchived) continue;
+        for (final c in q.allCauses) {
+          causes.add(c);
+          causeCounts[c] = (causeCounts[c] ?? 0) + 1;
+        }
+        for (final kpId in q.knowledgePointIds) {
+          kpCounts[kpId] = (kpCounts[kpId] ?? 0) + 1;
+        }
+        for (final t in q.tags) {
+          tagCounts[t] = (tagCounts[t] ?? 0) + 1;
+        }
+        final eid = q.examId;
+        if (eid != null) {
+          examCounts[eid] = (examCounts[eid] ?? 0) + 1;
+        }
+        if (q.folderIds.isNotEmpty) {
+          for (final f in folders) {
+            if (f.subjectId != q.subjectId) continue;
+            final sub = folderSubtreeById[f.id]!;
+            if (q.folderIds.any(sub.contains)) {
+              folderCounts[f.id] = (folderCounts[f.id] ?? 0) + 1;
+            }
+          }
+        }
+      }
+
       var nextDueByQ = const <String, DateTime>{};
-      if (widget.scheduler != null) {
+      if (saved.isNotEmpty && widget.scheduler != null) {
         try {
           nextDueByQ = await repo.fsrsNextDueByQuestion(
             scheduler: widget.scheduler!,
@@ -193,14 +259,14 @@ class _CommandPaletteState extends State<CommandPalette> {
           // 读不到按空表。
         }
       }
-      int count(Map<String, dynamic> conditions) =>
+      int countSaved(Map<String, dynamic> conditions) =>
           countQuestionsForConditions(
             questions: questions,
             subjects: subjects,
             folders: folders,
             exams: exams,
             kps: kps,
-            recordsByQ: byQ,
+            recordsByQ: const {},
             conditions: conditions,
             fsrsPoolIds: poolIds,
             fsrsNextDueByQuestion: nextDueByQ,
@@ -216,7 +282,7 @@ class _CommandPaletteState extends State<CommandPalette> {
                   icon: '★',
                   name: s.name,
                   conditions: s.conditions,
-                  hint: '${count(s.conditions)} 道',
+                  hint: '${countSaved(s.conditions)} 道',
                 ),
             ],
           ),
@@ -233,16 +299,11 @@ class _CommandPaletteState extends State<CommandPalette> {
                   name: f.name,
                   conditions: {'folderId': f.id, 'subjectId': f.subjectId},
                   hint:
-                      '${subjectName(f.subjectId)} · ${count({'folderId': f.id, 'subjectId': f.subjectId})} 道',
+                      '${subjectName(f.subjectId)} · ${folderCounts[f.id] ?? 0} 道',
                 ),
             ],
           ),
         );
-      }
-      // 错因：固定枚举在前，现存题里的自定义错因在后（去重）。
-      final causes = <String>{...ErrorTypes.fixed};
-      for (final q in questions) {
-        causes.addAll(q.allCauses);
       }
       if (causes.isNotEmpty) {
         built.add(
@@ -254,7 +315,7 @@ class _CommandPaletteState extends State<CommandPalette> {
                   icon: '✕',
                   name: c,
                   conditions: {'cause': c},
-                  hint: '${count({'cause': c})} 道',
+                  hint: '${causeCounts[c] ?? 0} 道',
                 ),
             ],
           ),
@@ -273,7 +334,7 @@ class _CommandPaletteState extends State<CommandPalette> {
                     'kpIds': [kp.id],
                   },
                   hint:
-                      '${subjectName(kp.subjectId)} · ${count({'kpIds': [kp.id]})} 道',
+                      '${subjectName(kp.subjectId)} · ${kpCounts[kp.id] ?? 0} 道',
                 ),
             ],
           ),
@@ -291,7 +352,7 @@ class _CommandPaletteState extends State<CommandPalette> {
                   conditions: {
                     'tags': [t],
                   },
-                  hint: '${count({'tags': [t]})} 道',
+                  hint: '${tagCounts[t] ?? 0} 道',
                 ),
             ],
           ),
@@ -307,7 +368,7 @@ class _CommandPaletteState extends State<CommandPalette> {
                   icon: '▤',
                   name: e.name,
                   conditions: {'examId': e.id},
-                  hint: '试卷 · ${count({'examId': e.id})} 道',
+                  hint: '试卷 · ${examCounts[e.id] ?? 0} 道',
                 ),
             ],
           ),
@@ -340,10 +401,10 @@ class _CommandPaletteState extends State<CommandPalette> {
 
   @override
   Widget build(BuildContext context) {
-    // 板子色值（mock 内永远浅色，见 B19-BOARD-SPEC §3.2）。
-    const hintGrey = Color(0xFF94A3B8);
-    const line = Color(0xFFE3E8F0);
-    const selectedBg = Color(0xFFE1EDFF);
+    final palette = DesignTokens.of(Theme.of(context).brightness);
+    final hintGrey = palette.muted;
+    final line = palette.line;
+    final selectedBg = palette.accentSoft;
     final height = MediaQuery.of(context).size.height;
     final visible = _visible;
     final selected = _selected.clamp(0, visible.isEmpty ? 0 : visible.length - 1);
@@ -351,7 +412,7 @@ class _CommandPaletteState extends State<CommandPalette> {
     return Dialog(
       key: const Key('command-palette'),
       alignment: Alignment.topCenter,
-      backgroundColor: Colors.white,
+      backgroundColor: palette.surface,
       insetPadding: EdgeInsets.only(
         top: height * 0.09,
         left: 24,
@@ -373,12 +434,12 @@ class _CommandPaletteState extends State<CommandPalette> {
                 key: const Key('command-palette-input'),
                 controller: _queryCtrl,
                 autofocus: true,
-                style: const TextStyle(fontSize: 17, color: Color(0xFF17233B)),
-                decoration: const InputDecoration(
+                style: TextStyle(fontSize: 17, color: palette.ink),
+                decoration: InputDecoration(
                   border: InputBorder.none,
                   hintText: '搜我的查找、文件夹、错因、知识点、标签、试卷…',
                   hintStyle: TextStyle(color: hintGrey),
-                  contentPadding: EdgeInsets.symmetric(vertical: 12),
+                  contentPadding: const EdgeInsets.symmetric(vertical: 12),
                 ),
                 onChanged: (v) {
                   setState(() {
@@ -389,7 +450,7 @@ class _CommandPaletteState extends State<CommandPalette> {
                 onSubmitted: (_) => _applySelected(),
               ),
             ),
-            const Divider(height: 1, color: line),
+            Divider(height: 1, color: line),
             ConstrainedBox(
               constraints: BoxConstraints(maxHeight: height * 0.46),
               child: _loading
@@ -398,8 +459,8 @@ class _CommandPaletteState extends State<CommandPalette> {
                       child: Center(child: CircularProgressIndicator()),
                     )
                   : visible.isEmpty
-                  ? const Padding(
-                      padding: EdgeInsets.all(18),
+                  ? Padding(
+                      padding: const EdgeInsets.all(18),
                       child: Text(
                         '没有匹配的查找，换个词试试',
                         style: TextStyle(fontSize: 13.5, color: hintGrey),
@@ -414,7 +475,7 @@ class _CommandPaletteState extends State<CommandPalette> {
                             padding: const EdgeInsets.fromLTRB(10, 8, 10, 4),
                             child: Text(
                               g.title,
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 12,
                                 color: hintGrey,
                                 fontWeight: FontWeight.w700,
@@ -451,15 +512,15 @@ class _CommandPaletteState extends State<CommandPalette> {
                                         children: [
                                           Text(
                                             item.label,
-                                            style: const TextStyle(
+                                            style: TextStyle(
                                               fontSize: 14,
-                                              color: Color(0xFF17233B),
+                                              color: palette.ink,
                                             ),
                                           ),
                                           const Spacer(),
                                           Text(
                                             item.hint,
-                                            style: const TextStyle(
+                                            style: TextStyle(
                                               fontSize: 12,
                                               color: hintGrey,
                                             ),
@@ -475,15 +536,15 @@ class _CommandPaletteState extends State<CommandPalette> {
                       ],
                     ),
             ),
-            const Divider(height: 1, color: line),
-            const Padding(
-              padding: EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            Divider(height: 1, color: line),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
               child: Row(
                 children: [
                   Text('↑↓ 选择', style: TextStyle(fontSize: 12, color: hintGrey)),
-                  SizedBox(width: 14),
+                  const SizedBox(width: 14),
                   Text('Enter 打开', style: TextStyle(fontSize: 12, color: hintGrey)),
-                  SizedBox(width: 14),
+                  const SizedBox(width: 14),
                   Text('Esc 关闭', style: TextStyle(fontSize: 12, color: hintGrey)),
                 ],
               ),

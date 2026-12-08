@@ -35,7 +35,7 @@
 
 import 'dart:typed_data';
 
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide TableCell;
 
 import '../../models/models.dart';
 import '../../services/glm_ocr_client.dart';
@@ -99,6 +99,30 @@ class _DraftParagraph extends _DraftBlock {
 
   /// 段内草稿，按原块顺序：只含 [_DraftText] 与行内 [_DraftFormula]。
   final List<_DraftBlock> segments;
+}
+
+/// P1-D3：结构化表格单元格草稿，保留跨行跨列信息并在单元格内部按
+/// 纯文字（[_DraftText]）+ 只读公式（[_DraftFormula]）分段编辑。
+class _DraftTableCell {
+  const _DraftTableCell({
+    required this.segments,
+    required this.colspan,
+    required this.rowspan,
+  });
+
+  final List<_DraftBlock> segments;
+  final int colspan;
+  final int rowspan;
+}
+
+/// P1-D3：结构化表格草稿（与 [TableBlock] 一一对应），禁止把 `<table>` HTML
+/// 与单元格里的 `$...$` 源码直接丢进裸 `TextField`。
+class _DraftTable extends _DraftBlock {
+  _DraftTable(this.rows, {this.centered = false, this.origin});
+
+  final List<List<_DraftTableCell>> rows;
+  final bool centered;
+  final ({int orig, int part})? origin;
 }
 
 /// 十四批 M2：图块草稿（与 [FigureBlock] 一一对应）。
@@ -240,6 +264,15 @@ class _StemEditorState extends State<StemEditor> {
           for (final seg in segments) {
             if (seg is _DraftText) seg.controller.dispose();
           }
+        case _DraftTable(:final rows):
+          for (final row in rows) {
+            for (final cell in row) {
+              for (final seg in cell.segments) {
+                if (seg is _DraftText) seg.controller.dispose();
+                if (seg is _DraftCode) seg.controller.dispose();
+              }
+            }
+          }
         case _DraftFigure():
           break;
       }
@@ -308,13 +341,22 @@ class _StemEditorState extends State<StemEditor> {
           drafts.add(
             _DraftFigure(byId[figureId] ?? _placeholderFigure(figureId)),
           );
-        // WP-C #6：表格/标题在纠错编辑器里以可再解析的文本形式进草稿
-        // （表格拼回 HTML、标题拼回 `#` 行），保存时重新解析，不丢内容。
-        // 它们各成独立草稿，不并进段落卡。
-        case TableBlock():
+        // P1-D3：表格按结构化单元格进草稿（单元格内部拆分纯文字与只读公式），
+        // 禁止在 TextField 外露 `<table><tr><td>` 与 `$...$`。
+        case TableBlock(:final rows, :final centered):
           flushRun();
           drafts.add(
-            _DraftText(blocksToMarkdown([block]), origin: origin),
+            _DraftTable(
+              [
+                for (final row in rows)
+                  [
+                    for (final cell in row)
+                      _buildTableCellDraft(cell),
+                  ],
+              ],
+              centered: centered,
+              origin: origin,
+            ),
           );
         case HeadingBlock(:final text, :final level):
           flushRun();
@@ -325,6 +367,33 @@ class _StemEditorState extends State<StemEditor> {
     }
     flushRun();
     return drafts;
+  }
+
+  static _DraftTableCell _buildTableCellDraft(TableCell cell) {
+    final segs = <_DraftBlock>[];
+    for (final child in cell.children) {
+      switch (child) {
+        case TextBlock(:final text):
+          segs.add(_DraftText(text));
+        case FormulaBlock(:final latex, :final displayMode):
+          segs.add(_DraftFormula(latex, displayMode: displayMode));
+        case CodeBlock(:final code, :final language):
+          segs.add(_DraftCode(code, language: language));
+        case HeadingBlock(:final text, :final level):
+          segs.add(_DraftText('${'#' * level} $text'));
+        case ImageFallbackBlock() || FigureBlock() || TableBlock():
+          final md = blocksToMarkdown([child]);
+          if (md.isNotEmpty) segs.add(_DraftText(md));
+      }
+    }
+    if (segs.isEmpty) {
+      segs.add(_DraftText(''));
+    }
+    return _DraftTableCell(
+      segments: segs,
+      colspan: cell.colspan,
+      rowspan: cell.rowspan,
+    );
   }
 
   /// 图块 id 在 figures 里找不到时的占位（不应发生：调用方传的
@@ -453,6 +522,38 @@ class _StemEditorState extends State<StemEditor> {
               isLast: isLast && j + 1 == segments.length,
             );
           }
+        case _DraftTable(:final rows, :final centered):
+          final tableRows = <List<TableCell>>[
+            for (final row in rows)
+              [
+                for (final cell in row)
+                  TableCell(
+                    colspan: cell.colspan,
+                    rowspan: cell.rowspan,
+                    children: [
+                      for (final seg in cell.segments)
+                        switch (seg) {
+                          _DraftText(:final controller)
+                              when controller.text.isNotEmpty =>
+                            TextBlock(controller.text),
+                          _DraftCode(:final controller, :final language) =>
+                            CodeBlock(controller.text, language: language),
+                          _DraftFormula(
+                            :final latex,
+                            :final displayMode,
+                            :final restoredAsImage,
+                          )
+                              when !restoredAsImage =>
+                            FormulaBlock(latex, displayMode: displayMode),
+                          _ => const TextBlock(''),
+                        },
+                    ].where((b) => !(b is TextBlock && b.text.isEmpty)).toList(),
+                  ),
+              ],
+          ];
+          blocks.add(TableBlock(tableRows, centered: centered));
+          hasContent = true;
+          endsWithNewline = false;
         case _DraftFigure():
           break;
       }
@@ -651,6 +752,8 @@ class _StemEditorState extends State<StemEditor> {
       case _DraftCode(:final origin):
         return origin == null ? const [] : [origin];
       case _DraftFormula(:final origin):
+        return origin == null ? const [] : [origin];
+      case _DraftTable(:final origin):
         return origin == null ? const [] : [origin];
       case _DraftFigure():
         return const [];
@@ -859,6 +962,8 @@ class _StemEditorState extends State<StemEditor> {
         return _formulaBlockWidget(draft, latex, displayMode);
       case _DraftParagraph():
         return _paragraphWidget(draft, index);
+      case _DraftTable():
+        return _tableBlockWidget(draft, index);
       case _DraftFigure(:final figure, :final deleted):
         return _figureBlockWidget(draft, figure, deleted);
     }
@@ -908,6 +1013,86 @@ class _StemEditorState extends State<StemEditor> {
                 ),
               _ => const SizedBox.shrink(),
             },
+        ],
+      ),
+    );
+  }
+
+  Widget _tableBlockWidget(_DraftTable table, int index) {
+    if (table.rows.isEmpty) return const SizedBox.shrink();
+    final maxCols = table.rows.fold<int>(
+      0,
+      (m, r) => r.length > m ? r.length : m,
+    );
+    if (maxCols == 0) return const SizedBox.shrink();
+    final outline = Theme.of(context).colorScheme.outline;
+    return Container(
+      key: Key('stem-table-card-$index'),
+      padding: const EdgeInsets.all(8),
+      decoration: BoxDecoration(
+        border: Border.all(color: outline),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Table(
+        border: TableBorder.all(color: outline),
+        defaultVerticalAlignment: TableCellVerticalAlignment.middle,
+        children: [
+          for (var r = 0; r < table.rows.length; r++)
+            TableRow(
+              children: [
+                for (var c = 0; c < maxCols; c++)
+                  Padding(
+                    padding: const EdgeInsets.all(6),
+                    child: c < table.rows[r].length
+                        ? Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              for (var s = 0;
+                                  s < table.rows[r][c].segments.length;
+                                  s++)
+                                switch (table.rows[r][c].segments[s]) {
+                                  _DraftText(:final controller) => TextField(
+                                    key: Key('stem-table-$index-$r-$c-$s'),
+                                    controller: controller,
+                                    maxLines: null,
+                                    keyboardType: TextInputType.multiline,
+                                    decoration: const InputDecoration(
+                                      border: InputBorder.none,
+                                      hintText: '单元格内容',
+                                      contentPadding: EdgeInsets.zero,
+                                      isDense: true,
+                                    ),
+                                  ),
+                                  _DraftCode(:final controller) => TextField(
+                                    controller: controller,
+                                    maxLines: null,
+                                    style: const TextStyle(
+                                      fontFamily: 'monospace',
+                                    ),
+                                    decoration: const InputDecoration(
+                                      border: InputBorder.none,
+                                      contentPadding: EdgeInsets.zero,
+                                      isDense: true,
+                                    ),
+                                  ),
+                                  _DraftFormula(
+                                    :final latex,
+                                    :final displayMode,
+                                  ) =>
+                                    FormulaView(
+                                      latex: latex,
+                                      displayMode: displayMode,
+                                      fallbackImage: _sliceImageWidget(),
+                                    ),
+                                  _ => const SizedBox.shrink(),
+                                },
+                            ],
+                          )
+                        : const SizedBox.shrink(),
+                  ),
+              ],
+            ),
         ],
       ),
     );

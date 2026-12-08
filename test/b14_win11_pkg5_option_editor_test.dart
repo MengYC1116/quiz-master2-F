@@ -203,5 +203,28 @@ void main() {
       expect(_findRendered('人工改的'), findsOneWidget);
       expect(_findRendered('偶函数'), findsNothing);
     });
+
+    testWidgets('P1-D2：选项文字含公式时编辑不外露源码且保留公式', (tester) async {
+      final cap = _Cap();
+      await _pump(
+        tester,
+        cap,
+        questionType: 'choice_single',
+        optionLabels: const ['A', 'B'],
+        optionContents: const {'A': r'当 $x^2$ 时等于 1', 'B': '其他'},
+        correctOption: 'A',
+      );
+      await tester.tap(find.byTooltip('编辑选项 A 文字'));
+      await tester.pumpAndSettle();
+      // TextField 只装两段纯文字（“当 ” 与 “ 时等于 1”），不出现 $x^2$。
+      final fields = tester.widgetList<TextField>(find.byType(TextField)).toList();
+      expect(fields, hasLength(2));
+      for (final f in fields) {
+        expect(f.controller?.text, isNot(contains(r'$')));
+      }
+      await tester.enterText(find.byType(TextField).first, '若 ');
+      await tester.pumpAndSettle();
+      expect(cap.contentsCalls.last?['A'], r'若 $x^2$ 时等于 1');
+    });
   });
 }

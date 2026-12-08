@@ -20,9 +20,17 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:quiz_master2/data/database.dart';
+import 'package:quiz_master2/services/flutter_lifecycle_hooks.dart';
 
 Future<void> testExecutable(FutureOr<void> Function() testMain) async {
+  registerFlutterFileLifecycleHooks();
   final tmp = await Directory.systemTemp.createTemp('qm2-test-data-dir-');
   AppDatabase.testDataDirectory = tmp.path;
-  await testMain();
+  try {
+    await testMain();
+  } finally {
+    try {
+      tmp.deleteSync(recursive: true);
+    } catch (_) {}
+  }
 }

@@ -212,6 +212,31 @@ class FakeDetailNotifierRepo extends QuestionRepository {
   }
 
   @override
+  Future<void> applyHealedSlice({
+    required String questionId,
+    required String slicePath,
+    required int sliceWidth,
+    required int sliceHeight,
+    String? expectedOcrRaw,
+    String? staleOcrRaw,
+  }) async {
+    final fresh = await questionById(questionId);
+    if (fresh == null) return;
+    var updated = fresh.copyWith(
+      slicePath: slicePath,
+      sliceWidth: sliceWidth,
+      sliceHeight: sliceHeight,
+    );
+    if (staleOcrRaw != null && fresh.ocrRaw == expectedOcrRaw) {
+      updated = updated.copyWith(
+        ocrRaw: staleOcrRaw,
+        contentVersion: fresh.contentVersion + 1,
+      );
+    }
+    await save(updated);
+  }
+
+  @override
   Future<void> toggleFavorite(Question q) async {
     await save(q.copyWith(isFavorite: !q.isFavorite));
   }

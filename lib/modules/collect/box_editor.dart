@@ -1500,6 +1500,49 @@ class _BoxEditorDialogState extends State<_BoxEditorDialog> {
                                         ),
                                       ),
                                     )
+                                  : _pageImageSize == null
+                                  ? Stack(
+                                      children: [
+                                        Positioned.fill(
+                                          child: Opacity(
+                                            opacity: 0,
+                                            child: Image.file(
+                                              File(_currentPageImagePath),
+                                              fit: BoxFit.contain,
+                                              errorBuilder: (_, _, _) =>
+                                                  const SizedBox.shrink(),
+                                            ),
+                                          ),
+                                        ),
+                                        Center(
+                                          child: Text(
+                                            '正在载入页图…',
+                                            style: TextStyle(
+                                              fontSize: DesignTokens
+                                                  .bodySmallFontSize,
+                                              color: palette.muted,
+                                            ),
+                                          ),
+                                        ),
+                                        if (_pageRotation != 0)
+                                          Align(
+                                            alignment: Alignment.bottomCenter,
+                                            child: Padding(
+                                              padding: const EdgeInsets.only(
+                                                bottom: 6,
+                                              ),
+                                              child: Text(
+                                                '整页已旋转 $_pageRotation°（图片和框一起转的）',
+                                                style: TextStyle(
+                                                  fontSize: 11,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: palette.paperInk,
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                      ],
+                                    )
                                   : Stack(
                                       children: [
                                         Align(
@@ -1521,6 +1564,16 @@ class _BoxEditorDialogState extends State<_BoxEditorDialog> {
                                               child: Image.file(
                                                 File(_currentPageImagePath),
                                                 fit: BoxFit.fill,
+                                                errorBuilder: (_, _, _) => Center(
+                                                  child: Text(
+                                                    '页面预览（页图加载失败，只看框）',
+                                                    style: TextStyle(
+                                                      fontSize: DesignTokens
+                                                          .bodySmallFontSize,
+                                                      color: palette.paperInk,
+                                                    ),
+                                                  ),
+                                                ),
                                               ),
                                             ),
                                           ),

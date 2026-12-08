@@ -277,10 +277,7 @@ Future<void> _dispose(WidgetTester tester) async {
   await tester.runAsync(() async {
     FileLifecycleGuard.instance.debugClearPendingForTest();
     FileLifecycleGuard.instance.debugClearStagingForTest();
-    try {
-      await AppDatabase.resetForTest();
-    } catch (_) {}
-    AppDatabase.testDataDirectory = null;
+    await AppDatabase.resetForTest();
     try {
       await _dataDir.delete(recursive: true);
     } catch (_) {}
@@ -416,7 +413,7 @@ void main() {
   });
 
   tearDownAll(() async {
-    AppDatabase.testDataDirectory = null;
+    await AppDatabase.resetForTest();
     try {
       await Directory(_simRoot).delete(recursive: true);
     } catch (_) {}

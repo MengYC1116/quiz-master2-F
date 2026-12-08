@@ -180,6 +180,11 @@ class WrongbookState {
     //（只放内存，不入库；最近 4 条）。
     this.savedSearches = const [],
     this.recentSearches = const [],
+    this.subjectMap = const {},
+    this.folderMap = const {},
+    this.examMap = const {},
+    this.kpMap = const {},
+    this.searchHaystackById = const {},
   });
 
   final bool loading;
@@ -206,6 +211,13 @@ class WrongbookState {
   final Map<String, int> pendingOrganizeCounts;
 
   final Map<String, List<CauseRecord>> recordsByQ;
+
+  /// P1-J5：预建索引表与搜索缓存（load 时算出，避免 filteredAll/searchHaystack O(Q*F) 扫表）。
+  final Map<String, Subject> subjectMap;
+  final Map<String, Folder> folderMap;
+  final Map<String, Exam> examMap;
+  final Map<String, KnowledgePoint> kpMap;
+  final Map<String, String> searchHaystackById;
 
   final WrongbookView view;
   final String? subjectId;
@@ -349,6 +361,11 @@ class WrongbookState {
     bool? inBookArchived,
     List<SavedSearch>? savedSearches,
     List<SavedSearch>? recentSearches,
+    Map<String, Subject>? subjectMap,
+    Map<String, Folder>? folderMap,
+    Map<String, Exam>? examMap,
+    Map<String, KnowledgePoint>? kpMap,
+    Map<String, String>? searchHaystackById,
   }) {
     return WrongbookState(
       loading: loading ?? this.loading,
@@ -431,6 +448,11 @@ class WrongbookState {
       inBookArchived: inBookArchived ?? this.inBookArchived,
       savedSearches: savedSearches ?? this.savedSearches,
       recentSearches: recentSearches ?? this.recentSearches,
+      subjectMap: subjectMap ?? this.subjectMap,
+      folderMap: folderMap ?? this.folderMap,
+      examMap: examMap ?? this.examMap,
+      kpMap: kpMap ?? this.kpMap,
+      searchHaystackById: searchHaystackById ?? this.searchHaystackById,
     );
   }
 
@@ -439,6 +461,7 @@ class WrongbookState {
   /// 库里找学科：新学科用库里的名与色；找不到才回退 Subject.byId
   ///（数学兜底，只发生在数据不一致时）。
   Subject subjectOf(String id) =>
+      subjectMap[id] ??
       subjects.firstWhere((s) => s.id == id, orElse: () => Subject.byId(id));
 
   List<Folder> subjectFolders(String subjectId) =>
@@ -540,35 +563,71 @@ class WrongbookState {
   /// （sliceText）/ 选项文字（optionContents 的值）/ 答案 / 解析 /
   /// 备注。旧口径“只查元数据，永不搜题干”由 Meng 2026-11-22 改掉。
   String searchHaystack(Question q) {
-    final subject = subjectOf(q.subjectId).name;
+    final cached = searchHaystackById[q.id];
+    if (cached != null) return cached;
+    return computeSearchHaystack(
+      q,
+      subjectMap: subjectMap,
+      folderMap: folderMap,
+      examMap: examMap,
+      kpMap: kpMap,
+      subjects: subjects,
+      folders: folders,
+      exams: exams,
+      kps: kps,
+    );
+  }
+
+  static String computeSearchHaystack(
+    Question q, {
+    required Map<String, Subject> subjectMap,
+    required Map<String, Folder> folderMap,
+    required Map<String, Exam> examMap,
+    required Map<String, KnowledgePoint> kpMap,
+    List<Subject> subjects = const [],
+    List<Folder> folders = const [],
+    List<Exam> exams = const [],
+    List<KnowledgePoint> kps = const [],
+  }) {
+    final subject =
+        (subjectMap[q.subjectId] ??
+                subjects.firstWhere(
+                  (s) => s.id == q.subjectId,
+                  orElse: () => Subject.byId(q.subjectId),
+                ))
+            .name;
     final folderNames = q.folderIds
         .map(
-          (id) => folders
-              .firstWhere(
-                (f) => f.id == id,
-                orElse: () => Folder(id: id, name: '', subjectId: ''),
-              )
-              .name,
+          (id) =>
+              (folderMap[id] ??
+                      folders.firstWhere(
+                        (f) => f.id == id,
+                        orElse: () => Folder(id: id, name: '', subjectId: ''),
+                      ))
+                  .name,
         )
         .where((n) => n.isNotEmpty);
-    final examName = exams
-        .firstWhere(
-          (e) => e.id == q.examId,
-          orElse: () => Exam(id: '', name: ''),
-        )
-        .name;
+    final examName = q.examId == null
+        ? ''
+        : (examMap[q.examId!] ??
+                  exams.firstWhere(
+                    (e) => e.id == q.examId,
+                    orElse: () => Exam(id: '', name: ''),
+                  ))
+              .name;
     final kpNames = q.knowledgePointIds.map(
-      (id) => kps
-          .firstWhere(
-            (k) => k.id == id,
-            orElse: () => const KnowledgePoint(
-              id: '',
-              subjectId: '',
-              chapter: '',
-              name: '',
-            ),
-          )
-          .name,
+      (id) =>
+          (kpMap[id] ??
+                  kps.firstWhere(
+                    (k) => k.id == id,
+                    orElse: () => const KnowledgePoint(
+                      id: '',
+                      subjectId: '',
+                      chapter: '',
+                      name: '',
+                    ),
+                  ))
+              .name,
     );
     final datePadded =
         '${q.createdAt.year}-${q.createdAt.month.toString().padLeft(2, '0')}-${q.createdAt.day.toString().padLeft(2, '0')}';
@@ -1242,6 +1301,20 @@ class WrongbookNotifier extends Notifier<WrongbookState> {
       // 设置值先归一再用：旧库里可能存着 SR-P0-2 之前的 'subject'，
       // 列表下拉没有这一项，直接喂给 DropdownButton 会在 debug 下断言。
       final sort = AppSettings.normalizeWrongbookSort(settings.wrongbookSort);
+      final subjectMap = {for (final s in subjects) s.id: s};
+      final folderMap = {for (final f in folders) f.id: f};
+      final examMap = {for (final e in exams) e.id: e};
+      final kpMap = {for (final k in kps) k.id: k};
+      final searchHaystackById = {
+        for (final q in questions)
+          q.id: WrongbookState.computeSearchHaystack(
+            q,
+            subjectMap: subjectMap,
+            folderMap: folderMap,
+            examMap: examMap,
+            kpMap: kpMap,
+          ),
+      };
       state = state.copyWith(
         subjects: subjects,
         questions: questions,
@@ -1249,6 +1322,11 @@ class WrongbookNotifier extends Notifier<WrongbookState> {
         exams: exams,
         allTags: tags,
         kps: kps,
+        subjectMap: subjectMap,
+        folderMap: folderMap,
+        examMap: examMap,
+        kpMap: kpMap,
+        searchHaystackById: searchHaystackById,
         dueCounts: dueCounts,
         pendingOrganizeCounts: pendingOrganizeCounts,
         recordsByQ: byQ,

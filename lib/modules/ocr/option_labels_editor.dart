@@ -149,6 +149,8 @@ class AnswerOptionEditor extends StatefulWidget {
     this.optionContents,
     this.detectedOptionContents,
     this.onOptionContentsChanged,
+    // P1-D2：公式渲染失败时的原图回退组件（通常为题切片 Image.file）。
+    this.fallbackImage,
   });
 
   /// 当前题 id（调用方 key 也按它挂；变了草稿重建）。
@@ -227,6 +229,9 @@ class AnswerOptionEditor extends StatefulWidget {
   /// 不传则文字只活在编辑器草稿里。
   final ValueChanged<Map<String, String>?>? onOptionContentsChanged;
 
+  /// P1-D2：公式渲染失败时传给 [QuestionContentRenderer] / [FormulaView] 的原图回退。
+  final Widget? fallbackImage;
+
   @override
   State<AnswerOptionEditor> createState() => _AnswerOptionEditorState();
 }
@@ -238,10 +243,10 @@ class _AnswerOptionEditorState extends State<AnswerOptionEditor> {
   /// Win11 反馈包 5：选项文字草稿（标签 → 文字；判断题恒为空）。
   late Map<String, String> _draftContents;
 
-  /// 正在编辑文字的选项位（null = 都在查看态）；编辑中的文本框用
-  /// [_contentCtrl]，切位即重建，不跨位。
+  /// 正在编辑文字的选项位（null = 都在查看态）；按 [parseQuestionContent] 拆成
+  /// 纯文字段与只读公式段（P1-D2：绝不把 `$...$` 源码塞进 TextField）。
   String? _editingContentLabel;
-  TextEditingController? _contentCtrl;
+  List<_OptEditSeg> _editingSegs = const [];
 
   /// S2-1：本编辑会话内用户是否点选过正确答案位。保存时
   /// answerReconfirmed 即取此值；切题重建 state 时清零，不跨题。
@@ -316,8 +321,15 @@ class _AnswerOptionEditorState extends State<AnswerOptionEditor> {
 
   @override
   void dispose() {
-    _contentCtrl?.dispose();
+    _disposeEditingSegs();
     super.dispose();
+  }
+
+  void _disposeEditingSegs() {
+    for (final seg in _editingSegs) {
+      if (seg is _OptTextSeg) seg.controller.dispose();
+    }
+    _editingSegs = const [];
   }
 
   /// Win11 反馈包 5：首次进入且 optionContents == null 时，检测到的
@@ -343,18 +355,63 @@ class _AnswerOptionEditorState extends State<AnswerOptionEditor> {
     widget.onOptionContentsChanged?.call(Map<String, String>.of(_draftContents));
   }
 
-  /// 开始编辑某位的选项文字：为该位建文本框控制器（当前文字作初值）。
+  /// 开始编辑某位的选项文字：按 [parseQuestionContent] 拆成纯文字段与只读公式段。
   void _startEditingContent(String letter) {
-    _contentCtrl?.dispose();
-    _contentCtrl = TextEditingController(text: _draftContents[letter] ?? '');
-    setState(() => _editingContentLabel = letter);
+    _disposeEditingSegs();
+    final raw = _draftContents[letter] ?? '';
+    final blocks = raw.isEmpty
+        ? const <QuestionContentBlock>[]
+        : parseQuestionContent(raw);
+    final segs = <_OptEditSeg>[];
+    for (final b in blocks) {
+      switch (b) {
+        case TextBlock(:final text):
+          segs.add(_OptTextSeg(TextEditingController(text: text)));
+        case FormulaBlock(:final latex, :final displayMode):
+          segs.add(_OptFormulaSeg(latex, displayMode: displayMode));
+        default:
+          segs.add(_OptPassthroughSeg(b));
+      }
+    }
+    if (segs.isEmpty) {
+      segs.add(_OptTextSeg(TextEditingController()));
+    }
+    setState(() {
+      _editingSegs = segs;
+      _editingContentLabel = letter;
+    });
+  }
+
+  String _editingSegsToMarkdown() {
+    final blocks = <QuestionContentBlock>[];
+    for (final seg in _editingSegs) {
+      switch (seg) {
+        case _OptTextSeg(:final controller):
+          if (controller.text.isNotEmpty) {
+            blocks.add(TextBlock(controller.text));
+          }
+        case _OptFormulaSeg(:final latex, :final displayMode):
+          blocks.add(FormulaBlock(latex, displayMode: displayMode));
+        case _OptPassthroughSeg(:final block):
+          blocks.add(block);
+      }
+    }
+    return blocksToMarkdown(blocks);
+  }
+
+  void _syncEditingContent(String letter) {
+    _draftContents[letter] = _editingSegsToMarkdown();
+    _reportContents();
   }
 
   /// 完成编辑某位的选项文字：退出编辑态；即时保存模式下立即保存
   /// （与正确选项点选同款口径）。
   void _finishEditingContent() {
-    _contentCtrl?.dispose();
-    _contentCtrl = null;
+    final letter = _editingContentLabel;
+    if (letter != null) {
+      _draftContents[letter] = _editingSegsToMarkdown();
+    }
+    _disposeEditingSegs();
     setState(() => _editingContentLabel = null);
     if (widget.correctOptionSavesImmediately) {
       _confirmNow();
@@ -388,8 +445,7 @@ class _AnswerOptionEditorState extends State<AnswerOptionEditor> {
       _initialReported = false;
       _contentsInitialReported = false;
       _editingContentLabel = null;
-      _contentCtrl?.dispose();
-      _contentCtrl = null;
+      _disposeEditingSegs();
       _maybeReportInitialLabels();
       _maybeReportInitialContents();
       return;
@@ -479,8 +535,7 @@ class _AnswerOptionEditorState extends State<AnswerOptionEditor> {
     final hadContent = _draftContents.remove(letter) != null;
     if (_editingContentLabel == letter) {
       _editingContentLabel = null;
-      _contentCtrl?.dispose();
-      _contentCtrl = null;
+      _disposeEditingSegs();
     }
     setState(() {
       _draftLabels = _draftLabels.where((e) => e != letter).toList();
@@ -598,21 +653,74 @@ class _AnswerOptionEditorState extends State<AnswerOptionEditor> {
           children: [
             _contentRowLetter(letter, scale),
             Expanded(
-              child: TextField(
-                controller: _contentCtrl,
-                autofocus: true,
-                maxLines: 3,
-                minLines: 1,
-                decoration: const InputDecoration(
-                  hintText: '输入选项文字',
-                  border: OutlineInputBorder(),
-                  isDense: true,
-                ),
-                onChanged: (value) {
-                  _draftContents[letter] = value;
-                  _reportContents();
-                },
-                onSubmitted: (_) => _finishEditingContent(),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (var i = 0; i < _editingSegs.length; i++)
+                    switch (_editingSegs[i]) {
+                      _OptTextSeg(:final controller) => TextField(
+                        controller: controller,
+                        autofocus: i == 0,
+                        maxLines: 3,
+                        minLines: 1,
+                        decoration: const InputDecoration(
+                          hintText: '输入选项文字',
+                          border: OutlineInputBorder(),
+                          isDense: true,
+                        ),
+                        onChanged: (_) => _syncEditingContent(letter),
+                        onSubmitted: (_) => _finishEditingContent(),
+                      ),
+                      _OptFormulaSeg(:final latex, :final displayMode) =>
+                        Container(
+                          margin: EdgeInsets.symmetric(vertical: 2 * scale),
+                          padding: EdgeInsets.symmetric(
+                            horizontal: 8 * scale,
+                            vertical: 4 * scale,
+                          ),
+                          decoration: BoxDecoration(
+                            border: Border.all(
+                              color: Theme.of(context).colorScheme.outline,
+                            ),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: FormulaView(
+                                  latex: latex,
+                                  displayMode: displayMode,
+                                  fallbackImage: widget.fallbackImage,
+                                ),
+                              ),
+                              IconButton(
+                                tooltip: '删除该公式段',
+                                icon: const Icon(Icons.close, size: 16),
+                                visualDensity: VisualDensity.compact,
+                                onPressed: () {
+                                  setState(() {
+                                    _editingSegs = List.of(_editingSegs)
+                                      ..removeAt(i);
+                                    if (_editingSegs.isEmpty) {
+                                      _editingSegs = [
+                                        _OptTextSeg(TextEditingController()),
+                                      ];
+                                    }
+                                    _syncEditingContent(letter);
+                                  });
+                                },
+                              ),
+                            ],
+                          ),
+                        ),
+                      _OptPassthroughSeg(:final block) =>
+                        QuestionContentRenderer(
+                          blocks: [block],
+                          fallbackImage: widget.fallbackImage,
+                        ),
+                    },
+                ],
               ),
             ),
             IconButton(
@@ -642,6 +750,7 @@ class _AnswerOptionEditorState extends State<AnswerOptionEditor> {
                   )
                 : QuestionContentRenderer(
                     blocks: parseQuestionContent(content),
+                    fallbackImage: widget.fallbackImage,
                   ),
           ),
           IconButton(
@@ -807,6 +916,7 @@ class OptionLabelsEditor extends StatelessWidget {
     this.optionContents,
     this.detectedOptionContents,
     this.onOptionContentsChanged,
+    this.fallbackImage,
   });
 
   final String questionId;
@@ -836,6 +946,7 @@ class OptionLabelsEditor extends StatelessWidget {
   final Map<String, String>? optionContents;
   final Map<String, String>? detectedOptionContents;
   final ValueChanged<Map<String, String>?>? onOptionContentsChanged;
+  final Widget? fallbackImage;
 
   /// 兼容保留：确认按钮已移除，不再显示。
   final String confirmLabel;
@@ -861,6 +972,27 @@ class OptionLabelsEditor extends StatelessWidget {
       optionContents: optionContents,
       detectedOptionContents: detectedOptionContents,
       onOptionContentsChanged: onOptionContentsChanged,
+      fallbackImage: fallbackImage,
     );
   }
+}
+
+sealed class _OptEditSeg {
+  const _OptEditSeg();
+}
+
+class _OptTextSeg extends _OptEditSeg {
+  const _OptTextSeg(this.controller);
+  final TextEditingController controller;
+}
+
+class _OptFormulaSeg extends _OptEditSeg {
+  const _OptFormulaSeg(this.latex, {required this.displayMode});
+  final String latex;
+  final bool displayMode;
+}
+
+class _OptPassthroughSeg extends _OptEditSeg {
+  const _OptPassthroughSeg(this.block);
+  final QuestionContentBlock block;
 }

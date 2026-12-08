@@ -656,4 +656,21 @@ void main() {
       );
     });
   });
+
+  group('D-268 / P1-C2 本地日历日到期', () {
+    test('同本地日历日内 due 在当晚也算当日到期；前一天仍不算到期', () async {
+      final store = InMemoryCardStore();
+      final scheduler = newScheduler(store: store);
+      await scheduler.initializeQuestion('q1');
+      final reviewedLocal = DateTime(2026, 12, 1, 21, 0);
+      await scheduler.recordAnswer('q1', ReviewResult.good, reviewedLocal, 'evt-day');
+      final stored = (await store.load('q1'))!;
+      final dueLocal = stored.card.due.toLocal();
+      final morningSameLocalDay = DateTime(dueLocal.year, dueLocal.month, dueLocal.day, 8, 0);
+      final latePrevLocalDay = DateTime(dueLocal.year, dueLocal.month, dueLocal.day)
+          .subtract(const Duration(minutes: 1));
+      expect(await scheduler.getDueQuestions(latePrevLocalDay), isEmpty);
+      expect(await scheduler.getDueQuestions(morningSameLocalDay), ['q1']);
+    });
+  });
 }

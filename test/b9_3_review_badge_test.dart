@@ -292,7 +292,11 @@ void main() {
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
-      await tester.pumpWidget(const ProviderScope(child: QuizMasterApp()));
+      await tester.pumpWidget(
+        ProviderScope(
+          child: QuizMasterApp(clock: () => DateTime(2026, 11, 14, 10, 0)),
+        ),
+      );
     }
 
     testWidgets('多错因一题只计 1：两道待复习题（q1 有 2 个待解决错因）角标是 2 不是 3', (tester) async {

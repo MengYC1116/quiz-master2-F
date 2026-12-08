@@ -235,7 +235,7 @@ class _ExportConfirmDialogState extends State<ExportConfirmDialog> {
           ],
         ),
       );
-      if (ok != true) return;
+      if (!mounted || ok != true) return;
       _secondConfirmed = true;
     }
     final practiceName = _fileNameCtrl.text.trim();
@@ -920,7 +920,9 @@ class ExportConfirmSession {
       ),
     ).then((_) {
       _dialogOpen = false;
-      if (controller.phase == ExportFlowPhase.idle) {
+      if (controller.phase == ExportFlowPhase.idle ||
+          controller.phase == ExportFlowPhase.preparing) {
+        // P1-F2：盘点阶段即点关闭/返回同样清理监听与栅格化器，防止泄露。
         _finishOnce();
       } else if (controller.isTerminal && !_completionShown) {
         // 完成界面已在确认步内展示过，用户看完关闭对话框，直接收尾。
@@ -932,9 +934,18 @@ class ExportConfirmSession {
   void _onFlowChanged() {
     if (!controller.isTerminal) return;
     final context = _context;
+    if (context != null && !context.mounted) {
+      _finishOnce();
+      return;
+    }
     if (!_dialogOpen && !_completionShown && context != null) {
       _showCompletion(context);
     }
+  }
+
+  /// 页面销毁时清理活跃导出确认会话。
+  void dispose() {
+    _finishOnce();
   }
 
   void _showCompletion(BuildContext context) {

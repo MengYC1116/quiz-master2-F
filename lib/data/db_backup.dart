@@ -2486,9 +2486,20 @@ Future<List<String>> importBackupZipIntoImpl(
         await dest.parent.create(recursive: true);
         if (hadOriginal && dest.existsSync()) {
           // 原文件先移进 rollback 目录（目标不存在，rename 不覆盖）。
+          // P1-B3：经 FileLifecycleGuard 逐出图片缓存并有限重试改名，
+          // 避开 Windows 上被 Image.file 占着时 rename 报 errno 32。
           final backup = File(p.join(rollbackDir.path, rel));
           await backup.parent.create(recursive: true);
-          await dest.rename(backup.path);
+          final moved = await FileLifecycleGuard.instance.renameFileLocked(
+            dest,
+            backup.path,
+          );
+          if (!moved) {
+            throw FileSystemException(
+              '恢复失败：原有文件正在被占用，无法移入回滚目录',
+              dest.path,
+            );
+          }
         }
         // staging 文件移进正式位置（目标不存在，rename 不覆盖）。
         await staged.rename(dest.path);
@@ -3199,105 +3210,183 @@ restoreBackupOverUnopenableDatabaseImpl({
     validateBackupDataImpl(data);
   }
   final dir = p.dirname(dbPath);
-  // 第 2 步：隔离打不开的库——改名，不删除。
+  final now = DateTime.now();
+  String two(int n) => n.toString().padLeft(2, '0');
+  final stamp =
+      '${now.year}${two(now.month)}${two(now.day)}-'
+      '${two(now.hour)}${two(now.minute)}${two(now.second)}';
+  await AppDatabase.onBeforeDatabaseMaintenance?.call();
+  final prevMaintenance = AppDatabase._restoreMaintenance;
+  AppDatabase._restoreMaintenance = true;
   String? quarantinedPath;
-  final dbFile = File(dbPath);
-  if (dbFile.existsSync()) {
-    final now = DateTime.now();
-    String two(int n) => n.toString().padLeft(2, '0');
-    final stamp =
-        '${now.year}${two(now.month)}${two(now.day)}-'
-        '${two(now.hour)}${two(now.minute)}${two(now.second)}';
-    var candidate = '$dbPath.unopenable-$stamp';
-    var n = 1;
-    while (File(candidate).existsSync()) {
-      candidate = '$dbPath.unopenable-$stamp-$n';
-      n++;
-    }
-    try {
-      await dbFile.rename(candidate);
-      for (final suffix in ['-wal', '-shm']) {
-        final side = File('$dbPath$suffix');
-        if (side.existsSync()) {
-          try {
-            await side.rename('$candidate$suffix');
-          } catch (_) {
-            // 附属文件移不过去不阻断恢复：主库已隔离，残留的 -wal
-            // 由新库按 salt 校验忽略（与删老库同口径）。
+  final quarantinedJournals = <({String original, String quarantined})>[];
+  try {
+    // 第 2 步：隔离打不开的库与残留恢复日志——改名，不删除。
+    // P0-N2：若因 JournalCorruptException / 中断恢复进逃生口，不先隔离
+    // restore-journal.json/.bak/.tmp，下面的 importBackupZipIntoImpl 会立即
+    // 拒收并死循环。
+    final dbFile = File(dbPath);
+    if (dbFile.existsSync()) {
+      var candidate = '$dbPath.unopenable-$stamp';
+      var n = 1;
+      while (File(candidate).existsSync()) {
+        candidate = '$dbPath.unopenable-$stamp-$n';
+        n++;
+      }
+      try {
+        await dbFile.rename(candidate);
+        for (final suffix in ['-wal', '-shm']) {
+          final side = File('$dbPath$suffix');
+          if (side.existsSync()) {
+            try {
+              await side.rename('$candidate$suffix');
+            } catch (_) {
+              // 附属文件移不过去不阻断恢复：主库已隔离，残留的 -wal
+              // 由新库按 salt 校验忽略（与删老库同口径）。
+            }
           }
         }
+      } catch (e) {
+        throw BackupRestoreException(
+          '打不开的数据库移不开（可能正被其他程序占用），原库没动，'
+          '请关闭其他程序后重试：$e',
+        );
       }
+      quarantinedPath = candidate;
+    }
+    final store = RestoreJournalStore(dataDir: Directory(dir));
+    for (final jFile in [store.formalFile, store.backupFile, store.tmpFile]) {
+      if (!jFile.existsSync()) continue;
+      var qPath = '${jFile.path}.unopenable-$stamp';
+      var n = 1;
+      while (File(qPath).existsSync()) {
+        qPath = '${jFile.path}.unopenable-$stamp-$n';
+        n++;
+      }
+      try {
+        await jFile.rename(qPath);
+        quarantinedJournals.add((original: jFile.path, quarantined: qPath));
+      } catch (e) {
+        await _restoreQuarantinedDb(
+          dbPath,
+          quarantinedPath,
+          quarantinedJournals: quarantinedJournals,
+        );
+        throw BackupRestoreException(
+          '残留恢复日志移不开（可能正被占用），原库已放回原处：$e',
+        );
+      }
+    }
+    // 第 3 步：原位置新建空库，再导入备份。
+    late final QuizDatabase fresh;
+    try {
+      fresh = await openAtImpl(dbPath);
     } catch (e) {
+      for (final suffix in ['', '-wal', '-shm']) {
+        try {
+          final f = File('$dbPath$suffix');
+          if (f.existsSync()) await f.delete();
+        } catch (_) {}
+      }
+      final putBack = await _restoreQuarantinedDb(
+        dbPath,
+        quarantinedPath,
+        quarantinedJournals: quarantinedJournals,
+      );
+      if (putBack) {
+        throw BackupRestoreException('恢复失败：新建空库失败，原数据库已放回原处：$e');
+      }
       throw BackupRestoreException(
-        '打不开的数据库移不开（可能正被其他程序占用），原库没动，'
-        '请关闭其他程序后重试：$e',
+        '恢复失败：新建空库失败，且打不开的数据库没能放回原处，它还在：'
+        '$quarantinedPath；错误：$e',
       );
     }
-    quarantinedPath = candidate;
-  }
-  // 第 3 步：原位置新建空库，再导入备份。
-  late final QuizDatabase fresh;
-  try {
-    fresh = await openAtImpl(dbPath);
-  } catch (e) {
-    await _restoreQuarantinedDb(dbPath, quarantinedPath);
-    throw BackupRestoreException('恢复失败：新建空库失败，原数据库已放回原处：$e');
-  }
-  late final List<String> warnings;
-  try {
-    if (zipBytes != null) {
-      warnings = await importBackupZipIntoImpl(fresh, zipBytes, dataDir: dir);
-    } else {
-      await importBackupJsonIntoImpl(fresh, data);
-      warnings = const [];
-    }
-  } catch (e) {
+    late final List<String> warnings;
     try {
-      await fresh.close();
-    } catch (_) {}
-    for (final suffix in ['', '-wal', '-shm']) {
+      if (zipBytes != null) {
+        warnings = await importBackupZipIntoImpl(fresh, zipBytes, dataDir: dir);
+      } else {
+        await importBackupJsonIntoImpl(fresh, data);
+        warnings = const [];
+      }
+      // P1-B1：恢复出来的库可能来自旧版/v7 备份，就地跑一遍幂等补全
+      // （collectDone / option_contents / FSRS v7→v8 / 缺失卡片），免得
+      // 启动后第一次使用才缺字段或要等下次重开。
+      await _runPostRestoreBackfills(fresh);
+    } catch (e) {
       try {
-        final f = File('$dbPath$suffix');
+        await fresh.close();
+      } catch (_) {}
+      for (final suffix in ['', '-wal', '-shm']) {
+        try {
+          final f = File('$dbPath$suffix');
+          if (f.existsSync()) await f.delete();
+        } catch (_) {}
+      }
+      final putBack = await _restoreQuarantinedDb(
+        dbPath,
+        quarantinedPath,
+        quarantinedJournals: quarantinedJournals,
+      );
+      final cause = e is BackupRestoreException ? e.message : e.toString();
+      if (putBack) {
+        throw BackupRestoreException('恢复失败，原数据库已放回原处，没有丢失：$cause');
+      }
+      throw BackupRestoreException(
+        '恢复失败，且打不开的数据库没能放回原处，它还在：$quarantinedPath；'
+        '恢复错误：$cause',
+      );
+    }
+    // 成功：清理隔离出的坏日志临时副本（打不开的 DB 本身按 D-267 保留不删）。
+    for (final qj in quarantinedJournals) {
+      try {
+        final f = File(qj.quarantined);
         if (f.existsSync()) await f.delete();
       } catch (_) {}
     }
-    final putBack = await _restoreQuarantinedDb(dbPath, quarantinedPath);
-    final cause = e is BackupRestoreException ? e.message : e.toString();
-    if (putBack) {
-      throw BackupRestoreException('恢复失败，原数据库已放回原处，没有丢失：$cause');
-    }
-    throw BackupRestoreException(
-      '恢复失败，且打不开的数据库没能放回原处，它还在：$quarantinedPath；'
-      '恢复错误：$cause',
+    // 第 4 步：接管单例——之后业务直接读恢复后的库，不用重启应用。
+    AppDatabase.instance._db = fresh;
+    AppDatabase.instance._dbFuture = Future.value(fresh);
+    AppDatabase.instance.dbPathUsed = dbPath;
+    DataChangeBus.instance.emit(
+      const DataChangeEvent(
+        kinds: {
+          DataChangeKind.badges,
+          DataChangeKind.reviewRecords,
+          DataChangeKind.subjects,
+          DataChangeKind.questions,
+          DataChangeKind.settings,
+          DataChangeKind.recentlyViewed,
+        },
+      ),
     );
+    return (db: fresh, quarantinedPath: quarantinedPath, warnings: warnings);
+  } finally {
+    AppDatabase._restoreMaintenance = prevMaintenance;
+    await AppDatabase.onAfterDatabaseMaintenance?.call();
   }
-  // 第 4 步：接管单例——之后业务直接读恢复后的库，不用重启应用。
-  AppDatabase.instance._db = fresh;
-  AppDatabase.instance._dbFuture = Future.value(fresh);
-  AppDatabase.instance.dbPathUsed = dbPath;
-  DataChangeBus.instance.emit(
-    const DataChangeEvent(
-      kinds: {
-        DataChangeKind.badges,
-        DataChangeKind.reviewRecords,
-        DataChangeKind.subjects,
-        DataChangeKind.questions,
-        DataChangeKind.settings,
-        DataChangeKind.recentlyViewed,
-      },
-    ),
-  );
-  return (db: fresh, quarantinedPath: quarantinedPath, warnings: warnings);
 }
 
-/// P1-C2：把隔离的原库放回原位置（恢复失败时的补偿）。[quarantinedPath]
-/// 为 null 表示原位置本来就没有库文件，无需放回，返回 true。
+/// P1-C2：把隔离的原库（及残留日志）放回原位置（恢复失败时的补偿）。
+/// [quarantinedPath] 为 null 表示原位置本来就没有库文件，无需放回，返回 true。
 /// 放回失败返回 false（调用方须在错误里写明隔离文件路径）。
 Future<bool> _restoreQuarantinedDb(
   String dbPath,
-  String? quarantinedPath,
-) async {
-  if (quarantinedPath == null) return true;
+  String? quarantinedPath, {
+  List<({String original, String quarantined})> quarantinedJournals = const [],
+}) async {
+  var ok = true;
+  for (final qj in quarantinedJournals) {
+    try {
+      final f = File(qj.quarantined);
+      if (f.existsSync()) {
+        await f.rename(qj.original);
+      }
+    } catch (_) {
+      ok = false;
+    }
+  }
+  if (quarantinedPath == null) return ok;
   try {
     await File(quarantinedPath).rename(dbPath);
     for (final suffix in ['-wal', '-shm']) {
@@ -3308,10 +3397,22 @@ Future<bool> _restoreQuarantinedDb(
         } catch (_) {}
       }
     }
-    return true;
+    return ok;
   } catch (_) {
     return false;
   }
+}
+
+/// 备份恢复后的幂等补全与迁移：把旧版/v7 备份库补齐到当前运行时口径
+/// （收集任务完成状态、未结束导入、选项解析、FSRS v7→v8、缺失卡片）。
+/// 只在实例恢复与打不开库恢复入口调用；保留静态 `importBackupJsonInto`
+/// 原样给测 v7→v8 迁移路径的单元测试使用。
+Future<void> _runPostRestoreBackfills(QuizDatabase db) async {
+  await backfillCollectDoneIntoImpl(db);
+  await backfillInterruptedImportsIntoImpl(db);
+  await backfillOptionContentsIntoImpl(db);
+  await migrateFsrsV7ToV8IntoImpl(db);
+  await backfillMissingFsrsCardsIntoImpl(db);
 }
 
 extension AppDatabaseBackup on AppDatabase {
@@ -3328,7 +3429,9 @@ extension AppDatabaseBackup on AppDatabase {
   /// Stage 4：恢复成功后只发一个含全部六种 kind 的事件（方案 §四；
   /// D-94：恢复覆盖 recently_viewed_questions 表，历史也在内）。
   Future<void> importBackupJson(Map<String, dynamic> data) async {
-    await AppDatabase.importBackupJsonInto(await db, data);
+    final database = await db;
+    await AppDatabase.importBackupJsonInto(database, data);
+    await _runPostRestoreBackfills(database);
     DataChangeBus.instance.emit(
       const DataChangeEvent(
         kinds: {
@@ -3370,7 +3473,9 @@ extension AppDatabaseBackup on AppDatabase {
   /// 十四批 M2：返回恢复警告列表（缺失/不可读的图块已从 JSON 引用里
   /// 去掉、不展示）。
   Future<List<String>> importBackupZip(List<int> bytes) async {
-    final warnings = await AppDatabase.importBackupZipInto(await db, bytes);
+    final database = await db;
+    final warnings = await AppDatabase.importBackupZipInto(database, bytes);
+    await _runPostRestoreBackfills(database);
     DataChangeBus.instance.emit(
       const DataChangeEvent(
         kinds: {

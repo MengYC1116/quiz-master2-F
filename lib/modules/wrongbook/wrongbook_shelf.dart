@@ -38,44 +38,48 @@ class _Book12Palette {
   /// 书封英文名（渲染时统一大写）；null = 没有，不画英文行。
   final String? englishName;
 
-  static const _bySubjectId = <String, (Color, Color, Color, String)>{
-    'math': (
+  static const _byCoverColor = <String, (Color, Color, Color)>{
+    'blue': (
       Color(0xFF2B6BEB),
       Color(0xFF1743A6),
       Color(0xFF102F75),
-      'MATHEMATICS',
     ),
-    'english': (
+    'green': (
       Color(0xFF0E9F6E),
       Color(0xFF066E4B),
       Color(0xFF044A33),
-      'ENGLISH',
     ),
-    'politics': (
+    'red': (
       Color(0xFFDE5148),
       Color(0xFFA92E28),
       Color(0xFF7C1F1B),
-      'POLITICS',
     ),
   };
 
+  static const _englishBySubjectId = <String, String>{
+    'math': 'MATHEMATICS',
+    'english': 'ENGLISH',
+    'politics': 'POLITICS',
+  };
+
   factory _Book12Palette.of(Subject s) {
-    final preset = _bySubjectId[s.id];
-    // 预设三科：存值优先（用户手动改过英文名时以存值为准），缺失时
-    // 回退板子预设值；其他学科：只读存值，没有就不画英文行。
-    final englishName = s.englishName ?? preset?.$4;
-    if (preset != null) {
+    // 预设三科：存值优先（用户手动改过英文名时以存值为准），缺失时回退预设值；
+    // 其他学科只读存值。封面主色优先按用户选择的 `s.coverColor` 映射（P1-G2）。
+    final englishName = s.englishName ?? _englishBySubjectId[s.id];
+    final presetTriple = _byCoverColor[s.coverColor];
+    if (presetTriple != null) {
       return _Book12Palette(
-        c: preset.$1,
-        cd: preset.$2,
-        cdd: preset.$3,
+        c: presetTriple.$1,
+        cd: presetTriple.$2,
+        cdd: presetTriple.$3,
         englishName: englishName,
       );
     }
+    final base = CoverTokens.colors[s.coverColor] ?? s.color;
     return _Book12Palette(
-      c: s.color,
-      cd: _shade(s.color, 0.62),
-      cdd: _shade(s.color, 0.45),
+      c: base,
+      cd: _shade(base, 0.62),
+      cdd: _shade(base, 0.45),
       englishName: englishName,
     );
   }

@@ -144,6 +144,7 @@ class _SubjectsViewState extends ConsumerState<_SubjectsView> {
         final subjectId = key.substring(0, sep);
         final oldChapter = key.substring(sep + 1);
         final r = await _n.renameChapter(subjectId, oldChapter, name);
+        if (!mounted) return;
         if (r.message != null) {
           _snack(r.message!);
         } else if (r.saved) {
@@ -206,6 +207,7 @@ class _SubjectsViewState extends ConsumerState<_SubjectsView> {
         final subjectId = key.substring(0, sep);
         final chapter = key.substring(sep + 1);
         await _n.deleteChapter(subjectId, chapter);
+        if (!mounted) return;
         setState(() => _expandedChapters.remove(chapter));
       case 'kp':
         await _n.deleteKnowledgePoint(key);
@@ -222,6 +224,7 @@ class _SubjectsViewState extends ConsumerState<_SubjectsView> {
     final name = _newSubjectController.text.trim();
     if (name.isEmpty) return;
     final r = await _n.addSubject(name);
+    if (!mounted) return;
     if (r.message != null) {
       _snack(r.message!);
       return;
@@ -248,6 +251,7 @@ class _SubjectsViewState extends ConsumerState<_SubjectsView> {
       chapter: chapter,
       kpName: kpName,
     );
+    if (!mounted) return;
     if (r.message != null) {
       _snack(r.message!);
       return;
@@ -271,6 +275,7 @@ class _SubjectsViewState extends ConsumerState<_SubjectsView> {
       chapter: chapter,
       name: name,
     );
+    if (!mounted) return;
     if (r.message != null) {
       _snack(r.message!);
       return;
@@ -285,6 +290,7 @@ class _SubjectsViewState extends ConsumerState<_SubjectsView> {
     final name = _newTagController.text.trim();
     if (name.isEmpty) return;
     final r = await _n.addTag(name);
+    if (!mounted) return;
     if (r.message != null) {
       _snack(r.message!);
       return;
@@ -296,6 +302,7 @@ class _SubjectsViewState extends ConsumerState<_SubjectsView> {
     final name = _newExamController.text.trim();
     if (name.isEmpty) return;
     final r = await _n.addExam(name, _newExamDate);
+    if (!mounted) return;
     if (r.message != null) {
       _snack(r.message!);
       return;
@@ -310,7 +317,7 @@ class _SubjectsViewState extends ConsumerState<_SubjectsView> {
       firstDate: DateTime(2000),
       lastDate: DateTime(2100),
     );
-    if (picked == null) return;
+    if (!mounted || picked == null) return;
     setState(() => _newExamDate = picked);
   }
 
@@ -545,7 +552,7 @@ class _SubjectsViewState extends ConsumerState<_SubjectsView> {
         ],
         SizedBox(height: 12 * scale),
         QmFoldSection(
-          title: '错题本封面样式',
+          title: '错题本封面颜色',
           variant: QmFoldVariant.form,
           expanded: _coverOpen,
           onToggle: () => setState(() => _coverOpen = !_coverOpen),
@@ -563,7 +570,6 @@ class _SubjectsViewState extends ConsumerState<_SubjectsView> {
   Widget _buildCoverPicker(Subject s) {
     final scale = qmScaleOf(context);
     final palette = DesignTokens.of(Theme.of(context).brightness);
-    final firstChar = s.name.isEmpty ? '学' : s.name[0];
     return Padding(
       padding: EdgeInsets.only(bottom: 16 * scale),
       child: Column(
@@ -588,7 +594,7 @@ class _SubjectsViewState extends ConsumerState<_SubjectsView> {
               SizedBox(width: 8 * scale),
               Expanded(
                 child: Text(
-                  '当前封面：${CoverStyles.labels[s.coverStyle] ?? '纯色折角'} · ${CoverColors.labels[s.coverColor] ?? '蓝'}色',
+                  '当前封面：${CoverColors.labels[s.coverColor] ?? '蓝'}色',
                   style: TextStyle(
                     fontSize: R10Tokens.settingsRowDescFontSize,
                     color: palette.muted,
@@ -599,45 +605,33 @@ class _SubjectsViewState extends ConsumerState<_SubjectsView> {
           ),
           SizedBox(height: 8 * scale),
           Wrap(
-            spacing: 8 * scale,
+            spacing: 10 * scale,
             runSpacing: 8 * scale,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              for (final style in CoverStyles.all)
-                // 封面样式只接一处点按（SR-P2-55）：留外层 GestureDetector
-                //（小图 + 下方样式名签整个格子都可点，名签点按是既有
-                // 交互，见封面样式测试），QmCoverMini 不再另传 onTap——
-                // onTap 为 null 时它只返回装饰容器，不装点按识别器，
-                // 不与外层竞争。
-                GestureDetector(
-                  onTap: () => _setCover(s, style: style),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      QmCoverMini(
-                        style: style,
-                        color: CoverTokens.of(s.coverColor),
-                        character: firstChar,
-                        selected: s.coverStyle == style,
-                      ),
-                      SizedBox(height: 4 * scale),
-                      Text(
-                        CoverStyles.labels[style] ?? style,
-                        style: TextStyle(
-                          fontSize: R10Tokens.coverPickLabelFontSize,
-                          fontWeight: FontWeight.w700,
-                          color: palette.ink2,
-                        ),
-                      ),
+              Container(
+                width: 24 * scale,
+                height: 30 * scale,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(4),
+                  gradient: LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [
+                      CoverTokens.of(s.coverColor),
+                      HSLColor.fromColor(CoverTokens.of(s.coverColor))
+                          .withLightness(
+                            (HSLColor.fromColor(
+                                      CoverTokens.of(s.coverColor),
+                                    ).lightness *
+                                    0.62)
+                                .clamp(0.0, 1.0),
+                          )
+                          .toColor(),
                     ],
                   ),
                 ),
-            ],
-          ),
-          SizedBox(height: 8 * scale),
-          Wrap(
-            spacing: 10 * scale,
-            runSpacing: 8 * scale,
-            children: [
+              ),
               Text(
                 '封面颜色',
                 style: TextStyle(

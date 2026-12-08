@@ -2409,9 +2409,10 @@ class ReviewNotifier extends Notifier<ReviewState> {
     final repo = _repo;
     final sq = state.currentSessionQuestion;
     final newSkips = sq.skips + 1;
-    final remaining = state.sessionQuestions
-        .where((e) => !e.deferred)
-        .length;
+    // P1-C3：只算当前下标之后的未完成题数（sessionQuestions[0..sessionIndex-1]
+    // 是本轮已答完的题），否则多题会话最后一题跳过时误以为还有其他题，
+    // 把它原地再推给自己一次而非 defer 留到下次。
+    final remaining = state.sessionQuestions.length - state.sessionIndex;
     final action = skipDecision(
       queueLength: remaining,
       skips: sq.skips,

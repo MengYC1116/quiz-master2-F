@@ -11,7 +11,7 @@ String dataDirectoryPathImpl() {
     final marker = File(p.join(def, 'db_location.txt'));
     if (marker.existsSync()) {
       final custom = marker.readAsStringSync().trim();
-      if (custom.isNotEmpty) return custom;
+      if (custom.isNotEmpty && p.isAbsolute(custom)) return custom;
     }
   } catch (_) {}
   return def;
@@ -188,7 +188,14 @@ extension AppDatabasePaths on AppDatabase {
     if (trimmed.isEmpty) {
       throw ArgumentError('数据库位置不能为空');
     }
-    if (!Directory(trimmed).existsSync()) {
+    final normalized = p.normalize(trimmed);
+    if (!p.isAbsolute(normalized)) {
+      throw ArgumentError('数据库位置必须是绝对路径：$trimmed');
+    }
+    if (p.equals(normalized, p.dirname(normalized))) {
+      throw ArgumentError('数据库位置不能是磁盘根目录：$trimmed');
+    }
+    if (!Directory(normalized).existsSync()) {
       throw StateError('数据库位置不存在：$trimmed');
     }
     final markerDir =

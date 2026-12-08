@@ -50,3 +50,11 @@ app.*.map.json
 # YOLO 模型文件（约 38MB）不进仓库，由 Meng 自己放到 assets/models/ 下
 # （SR-P0-3：一次 git add . 就会把模型写进历史）
 assets/models/**/*.onnx
+
+# Inno Setup 编译输出与临时运行日志/目录
+Output/
+win11-fail-log.txt
+null/
+
+# B11-8 测试按需生成的留样截图（文档标明不推 GitHub）
+docs/ui-replication/shots/b11-detail/

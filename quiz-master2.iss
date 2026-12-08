@@ -3,7 +3,6 @@
 ; How to use:
 ;   1. Install Inno Setup 6 from https://jrsoftware.org/isdl.php
 ;   2. In D:\quiz-master2-F run:
-;        git checkout -- pubspec.lock
 ;        flutter pub get
 ;        flutter build windows --release
 ;   3. Put this file in the repo root (D:\quiz-master2-F\quiz-master2.iss)
@@ -13,12 +12,17 @@
 ;      (single file - send this one file to other people)
 ;
 ; Notes:
-; - Installs to Program Files. The app's own data (question database)
-;   lives per-user in %LOCALAPPDATA%\quiz-master2, so installing to
-;   Program Files is fine and each machine starts with an empty library.
-; - The YOLO model file (assets/models/question/yolo11s-question-v1.onnx)
-;   is bundled automatically as a Flutter asset, as long as it is in the
-;   repo when you run `flutter build windows --release`.
+; - By default installs per-user into %LOCALAPPDATA%\Programs\{#MyAppName}
+;   (PrivilegesRequired=lowest, with dialog override if needed). The app's own
+;   data lives per-user in %LOCALAPPDATA%\quiz-master2, so each user/machine
+;   keeps an isolated library.
+; - The YOLO model file (assets/models/question/yolo11s-question-v1.onnx) is
+;   NOT tracked in git; place it in assets/models/question/ before running
+;   `flutter build windows --release` so Flutter bundles it as an asset.
+
+#if !FileExists("build\windows\x64\runner\Release\data\flutter_assets\assets\models\question\yolo11s-question-v1.onnx")
+  #error "Missing bundled YOLO model: build\windows\x64\runner\Release\data\flutter_assets\assets\models\question\yolo11s-question-v1.onnx. Place assets/models/question/yolo11s-question-v1.onnx and rebuild Release before packaging."
+#endif
 
 #define MyAppName "quiz-master2"
 #define MyAppVersion "0.1.0"
@@ -33,7 +37,8 @@ AppPublisher={#MyAppPublisher}
 DefaultDirName={autopf}\{#MyAppName}
 DefaultGroupName={#MyAppName}
 ArchitecturesInstallIn64BitMode=x64
-PrivilegesRequired=admin
+PrivilegesRequired=lowest
+PrivilegesRequiredOverridesAllowed=dialog
 OutputDir=Output
 OutputBaseFilename=quiz-master2-Setup-{#MyAppVersion}
 SetupIconFile=windows\runner\resources\app_icon.ico
@@ -44,6 +49,7 @@ WizardStyle=modern
 DisableProgramGroupPage=yes
 
 [Languages]
+Name: "chinesesimplified"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]

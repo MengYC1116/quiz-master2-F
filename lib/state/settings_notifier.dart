@@ -33,6 +33,7 @@ import 'repository_provider.dart';
 /// [changeExamEventDate] / [deleteExamEvent]。
 final settingsProvider = AsyncNotifierProvider<SettingsNotifier, AppSettings>(
   SettingsNotifier.new,
+  retry: (retryCount, error) => null,
 );
 
 /// 设置页业务逻辑 + 设置状态（ARCH-PLAN-A 第 1 阶段：Stage 0 的
@@ -261,10 +262,11 @@ class SettingsNotifier extends AsyncNotifier<AppSettings> {
           ok = await guard.deleteFile(e);
         } else {
           // 链接等其它实体：缓存里基本不出现，同样经统一文件操作锁
-          // 直删（十四批 M5 修复轮 2：原 `await e.delete()` 不经锁，
-          // 按 P2-2“全部物理删除集中接入”补上；clearCache 本身不持锁，
-          // 无重入问题）。
-          await guard.withLock(() async => e.delete());
+          // 先逐出图片缓存再直删（clearCache 本身不持锁，无重入问题）。
+          await guard.withLock(() async {
+            await guard.evictImageFile(e.path);
+            await e.delete();
+          });
           ok = !e.existsSync();
         }
         if (ok) deleted++;

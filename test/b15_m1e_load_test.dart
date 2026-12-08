@@ -84,10 +84,9 @@ void main() {
   var counter = 0;
 
   setUp(() {
-    tempRoot =
-        Directory(
-          '${Directory.current.path}/../flutter-test-tmp/m1e-load-t${counter++}',
-        )..createSync(recursive: true);
+    tempRoot = Directory.systemTemp.createTempSync(
+      'qm2-m1e-load-${counter++}-',
+    );
   });
 
   tearDown(() {

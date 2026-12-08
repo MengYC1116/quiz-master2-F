@@ -2590,3 +2590,19 @@ unavailable），kill -9 后新进程可取锁——与实现依据一致。
 - P0-6 最小修：到期复习提醒功能推迟（Android 时再接真通知，不实现 `flutter_local_notifications`），设置页提醒开关 + 提醒时间入口下线，原位留 TODO，模型字段 `notifyEnabled`/`notifyTime` 保留不动。
 - 收口回归：全量第 1 次 +3410 −3，其中 SR-P2-22 是本批新引入的回归——F 包无 key 轻提示用 SnackBar，进页即占住 ScaffoldMessenger，后来的失败提示被排队挡住（测试假时间不前进故永不出现）。修法：`collect_page.dart` 的 `_snack` 弹新提示前先 `clearSnackBars()`，重要提示优先于轻提示；SR-P2-22 本身即该修法的回归测试。另 2 项失败（b2_restore_journal ⑪ SIGKILL 计时测试）与本批无关：三文件对 HEAD 零 diff，第 13 轮通过，本次单跑（闲时）仍失败，系本机环境变慢，留待 Win11/换环境复核，不在本批修。
 - 落地：全量第 2 次（重跑）+3411 −2（日志 `full-tests-must-fix-rerun.log`，26:50；第 1 次日志 `full-tests-must-fix.log`，+3410 −3；两次合计 3413 道，较第 13 轮 +3383 净增 30 道（新测：B 包 12、C 包 8、D 包 8，余为 F 包新增与既有测试改写调整），analyze 全量 No issues found；演示库 live 库 9 道题、user_version 8，备份 md5 与记录一致。分支 `copy-review`，本批 31 文件（lib 19、test 8、文档 4、决策日志 1），未提交未推送，等 Meng 说“推”。
+
+
+## D-268 — Windows 封版总批次（3 P0 + 33 P1 全量修复，2026-12-04）
+
+- 依据 `docs/独立评审-antigravity-20261204.md` 逐项落地 Windows 封版修复（Android 侧继续按 D-267 延后，仅补 `android:allowBackup="false"`）。
+- **核心架构与数据层**：
+  - `file_lifecycle_guard.dart` 保持纯 Dart（通过 `onEvictImageFiles` / `onLog` 回调钩子解耦 `flutter/painting`，由 `flutter_lifecycle_hooks.dart` 在启动与测试入口注册）；`OcrWorker` 推迟至 `QuizMasterApp._onSettingsReady` 后启动；数据库维护前暂停 `OcrWorker`、完成后恢复。
+  - 恢复逃生口：`restore-journal.json` 损坏时隔离留痕、不死锁；恢复后统一执行 `_runPostRestoreBackfills`（`option_contents` + FSRS 缺卡补建）。
+  - FSRS 口径：`getDueQuestions(now)` 改按本地日历日 `due.toLocal().isBefore(tomorrowLocal)`；`fsrsDueQuestionIds` / `previewNewRelease` 统一要求 `isOrganized && !isArchived && reviewJoined`；`joinFsrsPool` 对池内但 `reviewJoined=false` 的题翻回 `true` 并计入新增；`skipCurrent` 剩余数扣减已过题。
+  - 路径与迁移校验：`dataDirectoryPathImpl` 拒绝对路径以外的相对路径；`setCustomDataDirectory` 与 `migrateToDirectory` 拒绝相对路径、盘符根与嵌套目录，覆盖非空旧目录前拦截非 DB 孤儿数据。
+- **OCR / 题干 / 导出 / UI 与性能**：
+  - 选项编辑器改为分段文本/公式编辑器，不把 `$...$` 漏给用户；表格编辑器改为结构化单元格编辑；`acceptCandidateStem` 复用 `AppDatabase.questionFromDb` 并同步 `option_contents` 与 FSRS 重置。
+  - 设置页下线死开关「默认视图」与空「加入方式」行；12 号书架封面优先读取 `Subject.coverColor`，学科管理页改名「错题本封面颜色」并移除 6 种废弃纹样。
+  - 搜索高亮与 `CommandPalette` 适配深色主题 tokens；`Ctrl+K` 在 `PopupRoute` 打开时拦截；`HomeNotifier` 扩大 `DataChangeBus` 订阅至 6 类事件。
+  - 性能与分层：新增 `idx_questions_subject_org_arch_created` 索引（`createTablesImpl` + `onBeforeOpen` 幂等补建，保持 `user_version = 8`）；轻量 SQL 聚合替代多处全表 `all()`；`ReportState` 与 `WrongbookState` 预索引与缓存；`CommandPalette._load()` 单遍 $O(Q)$ 扫描；`db_option_contents.dart` 标记已检查行避免重复冷启解析；7 个纯 Dart 领域文件迁入 `lib/services/` 并在原 `lib/modules/` 路径保留 `export` 垫片，消除 `services/state -> modules` 反向依赖。
+- **安装脚本**：`quiz-master2.iss` 改为 `PrivilegesRequired=lowest` 并补中文语言包；`.gitignore` 忽略 `Output/`、`win11-fail-log.txt`、`null/`。

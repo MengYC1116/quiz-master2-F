@@ -151,9 +151,16 @@ List<_TrashEntry>? _readTrashManifest(Directory trashDir) {
   }
 }
 
-/// 写清单：先写临时文件再改名（同目录原子替换），不直接覆盖。
-void _writeTrashManifest(Directory trashDir, List<_TrashEntry> entries) {
-  final tmp = File(p.join(trashDir.path, '.$_trashManifestName.tmp'));
+/// 写清单：先写临时文件再原子替换（Windows 走 ReplaceFileW；首次写入
+/// 目标不存在时直接 rename），并清掉 ReplaceFileW 留下的 .bak；不直接覆盖。
+Future<void> _writeTrashManifest(
+  Directory trashDir,
+  List<_TrashEntry> entries,
+) async {
+  final targetPath = p.join(trashDir.path, _trashManifestName);
+  final tmpPath = p.join(trashDir.path, '.$_trashManifestName.tmp');
+  final bakPath = p.join(trashDir.path, '.$_trashManifestName.bak');
+  final tmp = File(tmpPath);
   tmp.writeAsStringSync(
     jsonEncode({
       'entries': [
@@ -166,7 +173,32 @@ void _writeTrashManifest(Directory trashDir, List<_TrashEntry> entries) {
       ],
     }),
   );
-  tmp.renameSync(p.join(trashDir.path, _trashManifestName));
+  final targetFile = File(targetPath);
+  try {
+    if (targetFile.existsSync()) {
+      final code = await atomicReplaceFile(
+        target: targetPath,
+        replacement: tmpPath,
+        backup: bakPath,
+      );
+      if (code != 0) {
+        throw FileSystemException(
+          '回收站清单原子替换失败（错误码 $code）',
+          targetPath,
+        );
+      }
+    } else {
+      await tmp.rename(targetPath);
+    }
+  } finally {
+    try {
+      if (tmp.existsSync()) await tmp.delete();
+    } catch (_) {}
+    try {
+      final bak = File(bakPath);
+      if (bak.existsSync()) await bak.delete();
+    } catch (_) {}
+  }
 }
 
 /// 锁内把单个文件移入回收站（调用者已持锁）。
@@ -207,7 +239,7 @@ Future<bool> _moveFileToTrashLocked({
     movedAtMs: movedAtMs,
   ));
   try {
-    _writeTrashManifest(trashDir, entries);
+    await _writeTrashManifest(trashDir, entries);
   } catch (_) {
     debugPrint(
       'U3-2 回收站：清单写入失败，$originalRel 已移入但未登记，清扫时按未知保留',
@@ -253,7 +285,7 @@ Future<bool> _moveDirectoryToTrashLocked({
     movedAtMs: movedAtMs,
   ));
   try {
-    _writeTrashManifest(trashDir, entries);
+    await _writeTrashManifest(trashDir, entries);
   } catch (_) {
     debugPrint(
       'U3-2 回收站：清单写入失败，$originalRel 已移入但未登记，清扫时按未知保留',
@@ -426,7 +458,7 @@ Future<TrashSweepResult> sweepTrashImpl(
     }
     if (manifestChanged) {
       try {
-        _writeTrashManifest(trashDir, entries);
+        await _writeTrashManifest(trashDir, entries);
       } catch (_) {
         debugPrint('U3-2 回收站：清扫后清单写回失败，下次启动再清');
       }

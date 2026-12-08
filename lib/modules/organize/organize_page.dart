@@ -606,6 +606,7 @@ class _OrganizeViewState extends ConsumerState<_OrganizeView> {
   }
 
   void _snack(String message) {
+    if (!mounted) return;
     ScaffoldMessenger.of(context)
         .showSnackBar(SnackBar(content: Text(message)));
   }
@@ -1467,7 +1468,7 @@ class _OrganizeViewState extends ConsumerState<_OrganizeView> {
                           firstDate: DateTime(2000),
                           lastDate: DateTime(2100),
                         );
-                        if (picked != null) {
+                        if (picked != null && mounted) {
                           setState(() => _newExamDate = picked);
                         }
                       },
@@ -1814,6 +1815,18 @@ class _OrganizeViewState extends ConsumerState<_OrganizeView> {
     );
   }
 
+  Widget? _optionFallbackImage(Question q) {
+    final sliceAbs = q.slicePath == null
+        ? null
+        : AppDatabase.resolveDataPath(q.slicePath!);
+    if (sliceAbs == null || !File(sliceAbs).existsSync()) return null;
+    return Image.file(
+      File(sliceAbs),
+      fit: BoxFit.contain,
+      errorBuilder: (_, _, _) => const SizedBox.shrink(),
+    );
+  }
+
   /// Win11 反馈包 1：答案区按题型分流——
   /// - 选择题（单选/多选/不定项）与判断题：只留字母按钮
   ///   （[AnswerOptionEditor]，已移进本区内），不显示文字答案框；
@@ -1857,6 +1870,7 @@ class _OrganizeViewState extends ConsumerState<_OrganizeView> {
       onMultiSelectionChanged: (value) {
         _answerCtrl.text = value;
       },
+      fallbackImage: _optionFallbackImage(q),
       onConfirm: ({
         required List<String>? labels,
         required String? correctOption,

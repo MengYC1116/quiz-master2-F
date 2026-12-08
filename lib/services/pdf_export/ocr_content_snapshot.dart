@@ -37,8 +37,8 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
-import '../../modules/ocr/ocr_figures.dart';
-import '../../modules/ocr/question_content.dart';
+import '../ocr_figures.dart';
+import '../question_content.dart';
 import '../../services/glm_ocr_client.dart';
 import '../../services/option_contents.dart';
 import '../../services/stem_splitter.dart';

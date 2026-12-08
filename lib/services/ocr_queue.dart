@@ -63,9 +63,9 @@ import '../data/data_change_events.dart';
 import '../data/database.dart';
 import '../data/drift/quiz_database.dart';
 import '../models/models.dart';
-import '../modules/ocr/figure_files.dart';
-import '../modules/ocr/ocr_figures.dart';
-import '../modules/ocr/question_classifier.dart';
+import 'figure_files.dart';
+import 'ocr_figures.dart';
+import 'question_classifier.dart';
 import 'glm_ocr_client.dart';
 import 'import_guess.dart';
 import 'ocr_key_store.dart';
@@ -179,9 +179,10 @@ class OcrWorker {
     _loopFuture = _runLoop();
   }
 
-  /// 停 worker：等当前在跑的一步走完（不中断正在进行的识别请求）。
+  /// 停 worker：唤醒休眠循环并等当前在跑的一步走完（不中断正在进行的识别请求）。
   Future<void> stop() async {
     _running = false;
+    kick();
     try {
       await _loopFuture;
     } catch (_) {}

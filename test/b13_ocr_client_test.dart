@@ -137,6 +137,9 @@ void main() {
       expect(unbalancedLatexSegments(r'$ (x+1 $'), isNotEmpty);
       // 转义括号不计：\( 不是括号。
       expect(hasBalancedLatex(r'$\text{(注)}$'), isTrue);
+      // P1-D1：转义金额 \$ 不算孤立公式定界符；数学半开区间与 \left. \right) 通过。
+      expect(hasBalancedLatex(r'售价 \$100 元，已知 $ x \in [0, 1) \cup (2, 3] $'), isTrue);
+      expect(hasBalancedLatex(r'$ \left. x^2 \right|_0^1 = 1 $'), isTrue);
     });
   });
 

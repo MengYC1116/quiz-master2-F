@@ -34,6 +34,7 @@ String _norm(String s) => s.replaceAll(RegExp(r'\s+'), ' ').trim();
 // 两列），仍 25 条。
 // P5：v8（fsrs_cards / fsrs_events / fsrs_migration_log 三表 +
 // idx_fsrs_cards_due 索引），29 条（20 表 + 9 索引）。
+// P1-J5：追加 idx_questions_subject_org_arch_created 索引，30 条（20 表 + 10 索引）。
 const _expected = [
   'CREATE UNIQUE INDEX idx_boxes_one_layer1_per_question ON question_boxes(question_id) WHERE layer = 1 AND question_id IS NOT NULL',
   'CREATE INDEX idx_boxes_parent ON question_boxes(parent_box_id)',
@@ -43,6 +44,7 @@ const _expected = [
   'CREATE INDEX idx_ocr_jobs_pending ON ocr_jobs(status, available_at)',
   'CREATE INDEX idx_ocr_jobs_question ON ocr_jobs(question_id)',
   'CREATE INDEX idx_questions_question_type ON questions(question_type)',
+  'CREATE INDEX idx_questions_subject_org_arch_created ON questions(subject_id, is_organized, is_archived, created_at DESC)',
   'CREATE UNIQUE INDEX idx_review_history_submission ON review_history(submission_id)',
   "CREATE TABLE attempts( id TEXT PRIMARY KEY, question_id TEXT NOT NULL, session_id TEXT NOT NULL, mode TEXT NOT NULL, selected TEXT, correct INTEGER, confidence TEXT, answer_version INTEGER NOT NULL DEFAULT 1, content_version INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL, cause_ids TEXT NOT NULL DEFAULT '[]', duration_ms INTEGER, submission_id TEXT UNIQUE, created_at INTEGER NOT NULL, UNIQUE(session_id, question_id))",
   "CREATE TABLE cause_records( id INTEGER PRIMARY KEY AUTOINCREMENT, question_id TEXT NOT NULL, cause TEXT NOT NULL, subject_id TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', solved_count INTEGER NOT NULL DEFAULT 0, last_check INTEGER, recheck_date INTEGER, remedy_history TEXT NOT NULL DEFAULT '', joined_at INTEGER NOT NULL, last_counted_success_at INTEGER, last_counted_session_id TEXT, UNIQUE(question_id, cause))",

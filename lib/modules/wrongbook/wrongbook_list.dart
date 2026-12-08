@@ -522,10 +522,10 @@ extension _WrongbookListBuild on _WrongbookViewState {
     return days > 0 ? days : 0;
   }
 
-  /// 命中高亮（板子 `.hl`：#FFF1B8 底、圆角 3）：在 [text] 里按
-  /// [keyword]（大小写不敏感）切出命中的子串；无关键词时原样返回。
+  /// 命中高亮（P1-G3：亮/深色由 [AppPalette.highlightBg]/[highlightInk] 提供）：
+  /// 在 [text] 里按 [keyword]（大小写不敏感）切出命中的子串；无关键词时原样返回。
   List<InlineSpan> _highlightSpans(String text, String? keyword) {
-    const hlBg = Color(0xFFFFF1B8);
+    final palette = DesignTokens.of(Theme.of(context).brightness);
     if (keyword == null || keyword.isEmpty) {
       return [TextSpan(text: text)];
     }
@@ -547,7 +547,10 @@ extension _WrongbookListBuild on _WrongbookViewState {
       spans.add(
         TextSpan(
           text: text.substring(idx, idx + kw.length),
-          style: const TextStyle(backgroundColor: hlBg),
+          style: TextStyle(
+            backgroundColor: palette.highlightBg,
+            color: palette.highlightInk,
+          ),
         ),
       );
       start = idx + kw.length;

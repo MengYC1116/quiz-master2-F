@@ -127,10 +127,8 @@ late Directory _dataDir;
 late _MemoryKeyBackend _keyBackend;
 
 String _simTmp() => p.join(
-  Platform.environment['HOME']!,
-  'workspace',
-  'batch14-work',
-  'sim-tmp-b',
+  Directory.systemTemp.path,
+  'qm2-sim-tmp-b',
 );
 
 /// 有界手动 pump（B9-3 同款）：每轮先 pump 一帧看条件，再切回真实

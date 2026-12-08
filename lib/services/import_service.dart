@@ -198,6 +198,10 @@ class ImportService {
   ) async {
     final hashes = <String, String>{};
     for (final task in tasks) {
+      if (task.sourceHash != null && task.sourceHash!.isNotEmpty) {
+        hashes[task.id] = task.sourceHash!;
+        continue;
+      }
       if (task.sourcePath.isEmpty) continue;
       final abs = AppDatabase.resolveDataPath(task.sourcePath);
       if (abs == null) continue;

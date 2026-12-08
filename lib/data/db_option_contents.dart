@@ -22,20 +22,42 @@ part of 'database.dart';
 ///   校验不受影响）。
 /// 开库时由 onBeforeOpen 调（db_schema.dart），新库无行可扫是空操作。
 Future<int> backfillOptionContentsIntoImpl(QuizDatabase db) async {
+  // P1-J4：只扫描尚未检查过的行（option_contents_parser_version IS NULL），
+  // 非选择题/未切分/无可用 md 的行也标上当前解析器版本，避免每次冷启动重复解析 ocr_raw。
   final rows = await db.customSelect(
     'SELECT id, question_type, ocr_raw FROM questions '
-    'WHERE option_contents IS NULL AND ocr_raw IS NOT NULL',
+    'WHERE option_contents IS NULL '
+    'AND option_contents_parser_version IS NULL '
+    'AND ocr_raw IS NOT NULL',
   ).get();
   var filled = 0;
   for (final row in rows) {
     final data = row.data;
     final id = data['id'] as String;
+    Future<void> markChecked() => db.customUpdate(
+      'UPDATE questions SET option_contents_parser_version = ? '
+      'WHERE id = ? AND option_contents IS NULL AND option_contents_parser_version IS NULL',
+      variables: [
+        Variable<int>(optionContentsParserVersion),
+        Variable<String>(id),
+      ],
+      updates: {db.questions},
+    );
     // 判断题固定“正确/错误”，不走选项解析。
-    if (data['question_type'] == 'true_false') continue;
+    if (data['question_type'] == 'true_false') {
+      await markChecked();
+      continue;
+    }
     final raw = GlmOcrRawData.tryParse(data['ocr_raw'] as String?);
-    if (raw == null) continue;
+    if (raw == null) {
+      await markChecked();
+      continue;
+    }
     final split = splitStem(raw.mdResults);
-    if (split.status != StemSplitStatus.autoSplit) continue;
+    if (split.status != StemSplitStatus.autoSplit) {
+      await markChecked();
+      continue;
+    }
     final parsed = parseOptionContents(raw.mdResults, split);
     final updated = await db.customUpdate(
       'UPDATE questions SET option_contents = ?, '

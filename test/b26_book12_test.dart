@@ -126,10 +126,12 @@ void main() {
     testWidgets('开始复习按钮：白底、字色 cdd、13.5px、圆角 3', (tester) async {
       await pumpWrongbook(tester);
       await openShelfFromList(tester);
+      // P1-G2 / D-268：FakeWrongbookRepo 默认给数学设了 coverColor: 'green'，
+      // 英语/政治默认 coverColor: 'blue'。
       const cdd = {
-        '数学': Color(0xFF102F75),
-        '英语': Color(0xFF044A33),
-        '政治': Color(0xFF7C1F1B),
+        '数学': Color(0xFF044A33),
+        '英语': Color(0xFF102F75),
+        '政治': Color(0xFF102F75),
       };
       for (final entry in cdd.entries) {
         final button = find.descendant(
@@ -186,9 +188,9 @@ void main() {
       final container = tester.widget<AnimatedContainer>(bookBox('Bio'));
       final gradient =
           (container.decoration as BoxDecoration).gradient as LinearGradient;
-      expect(gradient.colors.first, const Color(0xFF7C3AED));
-      // cd 比学科色暗（明度更低）。
-      final base = HSLColor.fromColor(const Color(0xFF7C3AED)).lightness;
+      expect(gradient.colors.first, const Color(0xFF7C4DDB));
+      // cd 比主色暗（明度更低）。
+      final base = HSLColor.fromColor(const Color(0xFF7C4DDB)).lightness;
       expect(
         HSLColor.fromColor(gradient.colors[1]).lightness,
         lessThan(base),

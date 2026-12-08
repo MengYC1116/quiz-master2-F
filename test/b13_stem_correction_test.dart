@@ -22,6 +22,7 @@ import 'package:quiz_master2/modules/ocr/ocr_stem_status.dart';
 import 'package:quiz_master2/modules/ocr/question_content.dart';
 import 'package:quiz_master2/modules/ocr/question_content_renderer.dart';
 import 'package:quiz_master2/modules/ocr/stem_correction.dart';
+import 'package:quiz_master2/modules/ocr/stem_editor.dart';
 import 'package:quiz_master2/modules/organize/organize_page.dart';
 import 'package:quiz_master2/services/glm_ocr_client.dart';
 import 'package:quiz_master2/services/import_guess.dart';
@@ -1461,6 +1462,48 @@ void _guardAndNotifierTests() {
       final jobs = await AppDatabase.instance.ocrJobsForQuestion('q1');
       expect(jobs.length, 1);
       expect(jobs.single.cropPath, startsWith('slices/q1-v'));
+    });
+  });
+
+  group('P1-D3 StemEditor 表格结构化草稿', () {
+    testWidgets('含表格和公式的题干进入 StemEditor 时不外露 table 标签与公式源码', (
+      tester,
+    ) async {
+      String? savedStem;
+      final q = _q(
+        'q-table',
+        ocrStem: r'下表数据：<table><tr><td>$x^2$</td><td>甲</td></tr></table>',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: StemEditor(
+                question: q,
+                candidateStem: null,
+                onSave: (stem) async => savedStem = stem,
+                onAcceptCandidate: (_) async {},
+                onDismissCandidate: () async {},
+                onCancel: () {},
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final fields = tester.widgetList<TextField>(find.byType(TextField)).toList();
+      for (final f in fields) {
+        final t = f.controller?.text ?? '';
+        expect(t, isNot(contains('<table>')));
+        expect(t, isNot(contains('<td>')));
+        expect(t, isNot(contains(r'$x^2$')));
+      }
+      await tester.enterText(find.byType(TextField).last, '乙');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('保存修改'));
+      await tester.pumpAndSettle();
+      expect(savedStem, contains(r'$x^2$'));
+      expect(savedStem, contains('<td>乙</td>'));
     });
   });
 }

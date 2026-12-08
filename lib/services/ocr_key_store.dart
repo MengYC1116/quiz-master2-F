@@ -17,6 +17,7 @@
 // 平台通道——`flutter test` 里没有平台实现，直接调插件会抛
 // MissingPluginException。
 
+import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 /// 安全存储后端的最小接口：只覆盖 OcrKeyStore 需要的四个操作。
@@ -36,7 +37,15 @@ class FlutterSecureStorageBackend implements OcrKeyStorageBackend {
   final FlutterSecureStorage _storage;
 
   @override
-  Future<String?> read(String key) => _storage.read(key: key);
+  Future<String?> read(String key) async {
+    try {
+      return await _storage.read(key: key);
+    } on PlatformException {
+      // 安全存储底层异常（例如 Windows 凭据管理器被锁/密文损坏）：降级为无 key，
+      // 避免设置页或 OCR 检查直接崩溃；写入仍保留异常以便用户感知保存失败。
+      return null;
+    }
+  }
 
   @override
   Future<void> write(String key, String value) =>
@@ -46,7 +55,13 @@ class FlutterSecureStorageBackend implements OcrKeyStorageBackend {
   Future<void> delete(String key) => _storage.delete(key: key);
 
   @override
-  Future<bool> containsKey(String key) => _storage.containsKey(key: key);
+  Future<bool> containsKey(String key) async {
+    try {
+      return await _storage.containsKey(key: key);
+    } on PlatformException {
+      return false;
+    }
+  }
 }
 
 /// BigModel API Key 的存储（M3 契约，M6 设置页按此接，类名/方法名/键名

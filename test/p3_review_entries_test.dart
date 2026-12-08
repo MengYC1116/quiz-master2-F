@@ -522,6 +522,7 @@ void main() {
       final (notifier, container) = await _wrongbookContainer(repo);
       final scheduler = container.read(reviewSchedulerProvider);
       await scheduler.initializeQuestion('q1');
+      await repo.setReviewJoinedFlag(repo.questions[0], true);
       await notifier.load();
       expect(container.read(wrongbookProvider).fsrsPoolIds, {'q1'});
 
@@ -550,6 +551,7 @@ void main() {
       final (notifier, container) = await _wrongbookContainer(repo);
       final scheduler = container.read(reviewSchedulerProvider);
       await scheduler.initializeQuestion('q1');
+      await repo.setReviewJoinedFlag(repo.questions[0], true);
       await notifier.load();
       final s = container.read(wrongbookProvider);
       expect(s.isInReviewPool(s.questions[0]), isTrue);
@@ -830,17 +832,26 @@ void main() {
       // 卡片保留（历史状态不删），题的 reviewJoined 已翻掉。
       expect(await scheduler.pooledQuestionIds(), {'q1', 'q2'});
       expect(repo.questions.every((q) => !q.reviewJoined), isTrue);
-      // 重加：直接返回原卡（cardId 不变），不重复建卡。
+      // D-268 / P1-C1：重加时把 reviewJoined 翻回 true 并计入 added，同时
+      // 直接保留原卡（cardId 不变）、不重复建卡。
       final rejoined = await repo.joinFsrsPool(
         questions: repo.questions,
         scheduler: scheduler,
       );
-      expect(rejoined.added, 0);
-      expect(rejoined.skipped, 2);
+      expect(rejoined.added, 2);
+      expect(rejoined.skipped, 0);
+      expect(repo.questions.every((q) => q.reviewJoined), isTrue);
       final after = await scheduler.store.load(
         'q1',
       );
       expect(after!.cardId, before!.cardId);
+      // 再次调用（已全部处于 reviewJoined=true）：全部计入 skipped。
+      final repeatJoin = await repo.joinFsrsPool(
+        questions: repo.questions,
+        scheduler: scheduler,
+      );
+      expect(repeatJoin.added, 0);
+      expect(repeatJoin.skipped, 2);
     });
   });
 

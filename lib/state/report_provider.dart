@@ -144,6 +144,8 @@ class ReportState {
     // P3 入口 3：全部 attempts（样本量统计用）与已在池的题 id。
     this.attempts = const [],
     this.fsrsPoolIds = const {},
+    this.stats,
+    this.attemptsByQuestion,
   });
 
   /// 时间范围：week / month / all（原 `_range`，默认本周）。
@@ -173,6 +175,12 @@ class ReportState {
 
   /// P3 入口 3：已在 FSRS 复习池里的题 id（列表行内标“已在复习”用）。
   final Set<String> fsrsPoolIds;
+
+  /// P1-J2：预计算的统计结果（范围切换与 load 时算出，避免 getter 重复扫描）。
+  final ReportStats? stats;
+
+  /// P1-J2：按题 id 预索引的 attempts（weakStats 只扫关联题）。
+  final Map<String, List<AttemptData>>? attemptsByQuestion;
 
   // ---------- 空态守门（四态，V11 → 跟进批 5 收紧）----------
   //
@@ -262,7 +270,9 @@ class ReportState {
   // 全部由 lib/data/report_stats.dart 的纯函数 computeReportStats
   // 集中算出（仿 planNewRelease 模式）；这里只做类型转换与转发。
 
-  ReportStats get _stats => computeReportStats(
+  ReportStats get _stats =>
+      stats ??
+      computeReportStats(
         attempts: attempts,
         questions: questions,
         knowledgePoints: knowledgePoints,
@@ -339,23 +349,48 @@ class ReportState {
     var gradedCount = 0;
     var formalCount = 0;
     var practiceCount = 0;
-    for (final a in attempts) {
-      if (!group.questionIds.contains(a.questionId)) continue;
-      if (start != null &&
-          DateTime.fromMillisecondsSinceEpoch(
-            a.createdAt,
-          ).isBefore(start)) {
-        continue;
+    final byQ = attemptsByQuestion;
+    if (byQ != null) {
+      for (final qid in group.questionIds) {
+        final list = byQ[qid];
+        if (list == null) continue;
+        for (final a in list) {
+          if (start != null &&
+              DateTime.fromMillisecondsSinceEpoch(
+                a.createdAt,
+              ).isBefore(start)) {
+            continue;
+          }
+          attemptCount++;
+          if (a.mode == ReviewMode.due) {
+            formalCount++;
+          } else if (a.mode == ReviewMode.practice) {
+            practiceCount++;
+          }
+          if (a.correct == null) continue;
+          gradedCount++;
+          if (a.correct == 0) wrongCount++;
+        }
       }
-      attemptCount++;
-      if (a.mode == ReviewMode.due) {
-        formalCount++;
-      } else if (a.mode == ReviewMode.practice) {
-        practiceCount++;
+    } else {
+      for (final a in attempts) {
+        if (!group.questionIds.contains(a.questionId)) continue;
+        if (start != null &&
+            DateTime.fromMillisecondsSinceEpoch(
+              a.createdAt,
+            ).isBefore(start)) {
+          continue;
+        }
+        attemptCount++;
+        if (a.mode == ReviewMode.due) {
+          formalCount++;
+        } else if (a.mode == ReviewMode.practice) {
+          practiceCount++;
+        }
+        if (a.correct == null) continue;
+        gradedCount++;
+        if (a.correct == 0) wrongCount++;
       }
-      if (a.correct == null) continue;
-      gradedCount++;
-      if (a.correct == 0) wrongCount++;
     }
     return WeakSampleStats(
       questionCount: group.count,
@@ -378,6 +413,8 @@ class ReportState {
     AppSettings? settings,
     List<AttemptData>? attempts,
     Set<String>? fsrsPoolIds,
+    ReportStats? stats,
+    Map<String, List<AttemptData>>? attemptsByQuestion,
   }) {
     return ReportState(
       range: range ?? this.range,
@@ -389,6 +426,8 @@ class ReportState {
       settings: settings ?? this.settings,
       attempts: attempts ?? this.attempts,
       fsrsPoolIds: fsrsPoolIds ?? this.fsrsPoolIds,
+      stats: stats ?? this.stats,
+      attemptsByQuestion: attemptsByQuestion ?? this.attemptsByQuestion,
     );
   }
 }
@@ -426,26 +465,26 @@ class ReportNotifier extends Notifier<ReportState> {
     if (_disposed) return;
     final repo = _repo;
     try {
-      final questions = await repo.all(includeArchived: true);
-      final kps = await repo.knowledgePoints();
-      final subjects = await repo.subjects();
-      final settings = await repo.settings();
-      // P3 入口 3：样本量统计用的全部 attempts 与池内标记；读不到
-      // 时按空处理（统计口径里样本量为 0 即“数据较少”），不拖垮报告加载。
-      List<AttemptData> attempts;
-      try {
-        attempts = await repo.loadAllAttempts();
-      } catch (_) {
-        attempts = const [];
-      }
-      Set<String> poolIds;
-      try {
-        poolIds = await repo.fsrsPoolQuestionIds();
-      } catch (_) {
-        poolIds = const {};
-      }
+      final results = await Future.wait([
+        repo.all(includeArchived: true),
+        repo.knowledgePoints(),
+        repo.subjects(),
+        repo.settings(),
+        repo.loadAllAttempts().catchError((_) => const <AttemptData>[]),
+        repo.fsrsPoolQuestionIds().catchError((_) => const <String>{}),
+      ]);
       if (_disposed) return;
-      state = ReportState(
+      final questions = results[0] as List<Question>;
+      final kps = results[1] as List<KnowledgePoint>;
+      final subjects = results[2] as List<Subject>;
+      final settings = results[3] as AppSettings;
+      final attempts = results[4] as List<AttemptData>;
+      final poolIds = results[5] as Set<String>;
+      final byQ = <String, List<AttemptData>>{};
+      for (final a in attempts) {
+        (byQ[a.questionId] ??= []).add(a);
+      }
+      final next = ReportState(
         range: state.range,
         loading: false,
         loadError: false,
@@ -455,6 +494,16 @@ class ReportNotifier extends Notifier<ReportState> {
         settings: settings,
         attempts: attempts,
         fsrsPoolIds: poolIds,
+        attemptsByQuestion: byQ,
+      );
+      state = next.copyWith(
+        stats: computeReportStats(
+          attempts: attempts,
+          questions: questions,
+          knowledgePoints: kps,
+          subjectIdsInOrder: [for (final s in subjects) s.id],
+          rangeStart: next.rangeStart,
+        ),
       );
     } catch (_) {
       // 加载失败：留住上次成功加载的内容（HTML 错误横幅口径），只出横幅。
@@ -468,6 +517,15 @@ class ReportNotifier extends Notifier<ReportState> {
   /// 两组弱点“看更多”的展开收起是页面本地状态，由页面在调本方法时
   /// 一并重置（原 `onChanged` 里的 `_expandCauses = false` 等）。
   void setRange(String range) {
-    state = state.copyWith(range: range);
+    final next = state.copyWith(range: range);
+    state = next.copyWith(
+      stats: computeReportStats(
+        attempts: next.attempts,
+        questions: next.questions,
+        knowledgePoints: next.knowledgePoints,
+        subjectIdsInOrder: [for (final s in next.subjects) s.id],
+        rangeStart: next.rangeStart,
+      ),
+    );
   }
 }

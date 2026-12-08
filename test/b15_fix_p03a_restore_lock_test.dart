@@ -107,10 +107,7 @@ Future<File> writeDataFile(
 
 void main() {
   test('D-185：恢复切换段持锁——锁被占时切换段等待，锁放后完成', () async {
-    final tmp =
-        Directory(
-          '${Directory.current.path}/../flutter-test-tmp/fix-p03a-t0',
-        )..createSync(recursive: true);
+    final tmp = Directory.systemTemp.createTempSync('qm2-fix-p03a-');
     AppDatabase.testDataDirectory = tmp.path;
     final db = await openTestDb();
     addTearDown(() async {

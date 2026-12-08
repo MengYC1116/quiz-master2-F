@@ -190,6 +190,31 @@ class FakeDetailRepo extends QuestionRepository {
     }
   }
 
+  @override
+  Future<void> applyHealedSlice({
+    required String questionId,
+    required String slicePath,
+    required int sliceWidth,
+    required int sliceHeight,
+    String? expectedOcrRaw,
+    String? staleOcrRaw,
+  }) async {
+    final fresh = await questionById(questionId);
+    if (fresh == null) return;
+    var updated = fresh.copyWith(
+      slicePath: slicePath,
+      sliceWidth: sliceWidth,
+      sliceHeight: sliceHeight,
+    );
+    if (staleOcrRaw != null && fresh.ocrRaw == expectedOcrRaw) {
+      updated = updated.copyWith(
+        ocrRaw: staleOcrRaw,
+        contentVersion: fresh.contentVersion + 1,
+      );
+    }
+    await save(updated);
+  }
+
   /// 十二批功能 4（D-91）：记一次查看的桩（不碰真实库；不覆盖会落到
   /// 基类读真实 Drift 库，fake async 里永不完成，见 D-88）。
   @override
@@ -1941,15 +1966,18 @@ void main() {
       // 先清图片缓存放掉句柄，再 5 次重试删（tearDownAll 同款写法），
       // 最后一次失败也不抛——本用例只要旧切片不在，删不掉不影响断言。
       imageCache.clear();
-      for (var i = 0; i < 5; i++) {
-        try {
-          if (staleSlice.existsSync()) staleSlice.deleteSync();
-          break;
-        } catch (_) {
-          if (i == 4) break;
-          await Future<void>.delayed(const Duration(milliseconds: 200));
+      imageCache.clearLiveImages();
+      await tester.runAsync(() async {
+        for (var i = 0; i < 5; i++) {
+          try {
+            if (staleSlice.existsSync()) staleSlice.deleteSync();
+            break;
+          } catch (_) {
+            if (i == 4) break;
+            await Future<void>.delayed(const Duration(milliseconds: 200));
+          }
         }
-      }
+      });
       final pageDir = Directory('${_testTmp.path}/imports/rework-task');
       final corruptRel = 'imports/rework-task/corrupt-page.png';
       final corruptFile = File('${pageDir.path}/corrupt-page.png');

@@ -55,8 +55,8 @@ import '../data/file_lifecycle_guard.dart';
 import '../data/repository.dart';
 import '../data/review_engine.dart';
 import '../models/models.dart';
-import '../modules/ocr/question_classifier.dart';
-import '../modules/ocr/stem_correction.dart';
+import '../services/question_classifier.dart';
+import '../services/stem_correction.dart';
 import '../services/glm_ocr_client.dart';
 import '../services/import_guess.dart';
 import '../services/import_service.dart';
@@ -824,7 +824,7 @@ class DetailNotifier extends Notifier<DetailState> {
   /// 页图缺失/损坏、框缺失时同样静默放弃——用户仍可手动“重新框选”，
   /// 打开页时不弹提示打扰。
   Future<void> _healSliceIfNeeded(Question q) async {
-    if (q.slicePath == null || q.sliceWidth == null || q.sliceHeight == null) {
+    if (q.slicePath == null) {
       return;
     }
     // D-42：repo 入口处捕获一次（读框与改尺寸跨多次 await）。
@@ -838,15 +838,16 @@ class DetailNotifier extends Notifier<DetailState> {
       final sliceFile = File(sliceAbs);
       // 文件不存在：重框事务已提交、rename 前被杀的残留——按当前框
       // 重裁后直接写到库里记的路径（首写）；文件存在且尺寸相符时
-      // 不用自愈；存在但尺寸不符时写版本化新路径（见下）。
+      // 不用自愈；文件损坏或尺寸不符时自愈重裁（即使库里 sliceWidth/
+      // sliceHeight 为 null，缺失或损坏切片也能触发自愈）。
       var missingFile = false;
       if (!sliceFile.existsSync()) {
         missingFile = true;
       } else {
         final dims = pngDimensions(await sliceFile.readAsBytes());
         if (dims != null &&
-            dims.width == q.sliceWidth &&
-            dims.height == q.sliceHeight) {
+            ((q.sliceWidth == null && q.sliceHeight == null) ||
+                (dims.width == q.sliceWidth && dims.height == q.sliceHeight))) {
           _sliceHealCheckedKey = key;
           return;
         }
@@ -897,18 +898,22 @@ class DetailNotifier extends Notifier<DetailState> {
         }
         guard.unregisterPending(tmpRel);
         await evictCachedFileImage(targetAbs);
-        var updated = q.copyWith(
+        String? staleOcrRaw;
+        try {
+          final newHash = await sha256HexOfFile(File(targetAbs));
+          final marked = markCandidateStale(q, newHash);
+          if (marked.ocrRaw != q.ocrRaw) {
+            staleOcrRaw = marked.ocrRaw;
+          }
+        } catch (_) {}
+        await repo.applyHealedSlice(
+          questionId: q.id,
           slicePath: targetRel,
           sliceWidth: crop.width,
           sliceHeight: crop.height,
+          expectedOcrRaw: q.ocrRaw,
+          staleOcrRaw: staleOcrRaw,
         );
-        // 新切片内容变了：旧候选如来自旧切片，标 stale（纯函数，
-        // 无候选或 hash 一致时原样返回，不动版本）。
-        try {
-          final newHash = await sha256HexOfFile(File(targetAbs));
-          updated = markCandidateStale(updated, newHash);
-        } catch (_) {}
-        await repo.save(updated);
       } finally {
         guard.unregisterPending(tmpRel);
         guard.unregisterPending(targetRel);
@@ -1009,7 +1014,7 @@ class DetailNotifier extends Notifier<DetailState> {
       final scheduler = ref.read(reviewSchedulerProvider);
       final poolIds = await repo.fsrsPoolQuestionIds();
       final nextDue = await scheduler.nextDueAt(current.id);
-      final attempts = await repo.loadAllAttempts();
+      final attempts = await repo.attemptsForQuestion(current.id);
       if (_disposed) return;
       if (state.question?.id != current.id) return;
       var formalCorrect = 0;

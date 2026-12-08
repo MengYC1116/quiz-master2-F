@@ -35,6 +35,7 @@ Question _q(String id, {required String subjectId}) => Question(
   subjectId: subjectId,
   createdAt: DateTime(2026, 11, 1),
   isOrganized: true,
+  reviewJoined: true,
   sliceText: '题干占位文字',
   errorTypes: const ['概念不清'],
 );

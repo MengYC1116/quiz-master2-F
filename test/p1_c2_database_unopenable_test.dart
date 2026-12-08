@@ -260,6 +260,29 @@ void main() {
         isEmpty,
       );
     });
+
+    test('P0-N2：数据目录残留损坏 restore-journal.json 时逃生口不死锁且可恢复', () async {
+      final tmp = await _freshDir();
+      final dbPath = await _healthyDbFile(tmp);
+      final db = await AppDatabase.openAt(dbPath);
+      final zipBytes = await AppDatabase.exportBackupZipFrom(
+        db,
+        dataDir: tmp.path,
+      );
+      await db.close();
+      // 模拟崩溃后留下的损坏恢复日志（正是触发 JournalCorruptException 的场景）。
+      final journalFile = File(p.join(tmp.path, 'restore-journal.json'));
+      await journalFile.writeAsString('{broken-json');
+
+      final res = await AppDatabase.restoreBackupOverUnopenableDatabase(
+        dbPath: dbPath,
+        zipBytes: zipBytes,
+      );
+      expect(res.quarantinedPath, isNotNull);
+      expect(journalFile.existsSync(), isFalse);
+      final count = (await res.db.customSelect('SELECT * FROM questions').get()).length;
+      expect(count, 1);
+    });
   });
 
   group('P1-C2 恢复屏可达', () {
@@ -364,6 +387,52 @@ void main() {
       await tester.tap(find.text('进入应用'));
       await tester.pump();
       expect(entered, isTrue);
+    });
+
+    test('P1-B1：恢复含 reviewJoined=true 但缺 fsrs_cards 的备份时，立即可得 FSRS 卡片与 optionContents', () async {
+      final dir = await _freshDir();
+      final dbPath = await _healthyDbFile(dir);
+      AppDatabase.testDataDirectory = dir.path;
+      AppDatabase.testMarkerDirectory = dir.path;
+      final appDb = AppDatabase.instance;
+      final d0 = await appDb.db;
+      await AppDatabase.upsertQuestionInto(
+        d0,
+        Question(
+          id: 'q-old',
+          title: '旧题',
+          subjectId: 'math',
+          ocrRaw: jsonEncode({
+            'md_results': '下列正确的是\nA. \$1\$\nB. \$2\$',
+            'layout_details': <Object?>[],
+          }),
+          ocrStem: '下列正确的是',
+          isOrganized: true,
+          reviewJoined: true,
+          questionType: 'choice_single',
+          createdAt: DateTime.fromMillisecondsSinceEpoch(1700000000000),
+        ),
+      );
+      final rawJson = jsonDecode(await appDb.exportBackupJson())
+          as Map<String, dynamic>;
+      // 模拟老版本/v7 备份：没有 fsrs_cards / fsrs_migration_log，且 questions 行未预填 option_contents。
+      rawJson['fsrs_cards'] = <Map<String, dynamic>>[];
+      rawJson['fsrs_migration_log'] = <Map<String, dynamic>>[];
+      for (final row in (rawJson['questions'] as List)) {
+        final m = row as Map<String, dynamic>;
+        m['option_contents'] = null;
+      }
+      await appDb.importBackupJson(rawJson);
+      final d = await appDb.db;
+      final cardRows = await d
+          .customSelect("SELECT question_id FROM fsrs_cards WHERE question_id = 'q-old'")
+          .get();
+      expect(cardRows, hasLength(1));
+      final qRow = await d
+          .customSelect("SELECT option_contents FROM questions WHERE id = 'q-old'")
+          .getSingle();
+      expect((qRow.data['option_contents'] as String?) ?? '', isNotEmpty);
+      expect(File(dbPath).existsSync(), isTrue);
     });
   });
 }

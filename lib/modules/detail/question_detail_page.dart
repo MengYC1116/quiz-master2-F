@@ -459,6 +459,7 @@ class _DetailViewState extends ConsumerState<_DetailView> {
   String _fmtDate(DateTime d) => '${d.year}年${d.month}月${d.day}日';
 
   void _snack(String msg) {
+    if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
   }
 
@@ -740,6 +741,7 @@ class _DetailViewState extends ConsumerState<_DetailView> {
       readOnlyBoxes: readOnly,
       yoloService: YoloOnnxService(),
     );
+    if (!mounted) return;
     if (result == null) return;
     final newLayer1 = result.boxesByPage[page] ?? const <QuestionBox>[];
     if (newLayer1.isEmpty) {
@@ -907,9 +909,8 @@ class _DetailViewState extends ConsumerState<_DetailView> {
       return;
     }
     final ok = await widget.exportService.copyImageToClipboard(bytes);
-    if (mounted) {
-      _snack(ok ? '图片已复制到剪贴板' : '复制失败：当前环境不支持复制图片');
-    }
+    if (!mounted) return;
+    _snack(ok ? '图片已复制到剪贴板' : '复制失败：当前环境不支持复制图片');
   }
 
   /// (b) 保存图片为文件：file_picker 另存为对话框（PNG），取消不做
@@ -927,7 +928,7 @@ class _DetailViewState extends ConsumerState<_DetailView> {
       dialogTitle: '保存题目图片',
       fileName: '${QuestionExportService.safeFileName(q.title)}.png',
     );
-    if (path == null) return;
+    if (path == null || !mounted) return;
     final ok = await widget.exportService.saveBytesTo(path, bytes);
     if (mounted) _snack(ok ? '题目图片已保存' : '图片没存上，换个位置再试一次');
   }
@@ -1011,13 +1012,14 @@ class _DetailViewState extends ConsumerState<_DetailView> {
 
   Future<void> _newTag() async {
     final name = await _askText('新建标签');
-    if (name == null) return;
+    if (!mounted || name == null) return;
     // §6 第 4 条：标签名禁逗号与竖线。
     if (hasBannedNameSeparator(name)) {
       _snack('不能含逗号或竖线');
       return;
     }
     await _notifier.submitNewTag(name);
+    if (!mounted) return;
     _markDirty();
   }
 
@@ -1056,12 +1058,13 @@ class _DetailViewState extends ConsumerState<_DetailView> {
           ],
         ),
       );
-      if (choice == null || choice.isEmpty) return;
+      if (!mounted || choice == null || choice.isEmpty) return;
       parentId = choice == 'top' ? null : choice;
     }
     final id = await _notifier.submitNewFolder(name, parentId);
+    if (!mounted) return;
     if (id == null) {
-      if (mounted) _snack('已经有了这个文件夹');
+      _snack('已经有了这个文件夹');
       return;
     }
     _markDirty();
@@ -1122,14 +1125,15 @@ class _DetailViewState extends ConsumerState<_DetailView> {
         },
       ),
     );
-    if (name == null || name.isEmpty || chapter.isEmpty) return;
+    if (!mounted || name == null || name.isEmpty || chapter.isEmpty) return;
     await _notifier.submitNewKnowledgePoint(chapter, name);
+    if (!mounted) return;
     _markDirty();
   }
 
   Future<void> _newCustomErrorType() async {
     final name = await _askText('自定义错因');
-    if (name == null) return;
+    if (!mounted || name == null) return;
     // §6 第 4 条：自定义错因名禁逗号与竖线。
     if (hasBannedNameSeparator(name)) {
       _snack('不能含逗号或竖线');
@@ -1677,6 +1681,18 @@ class _DetailViewState extends ConsumerState<_DetailView> {
   }
 
   /// 原图兜底行（板子 §2.4.1 `.fig-note`）：「查看原图」走现版
+  Widget? _optionFallbackImage(Question q) {
+    final sliceAbs = q.slicePath == null
+        ? null
+        : AppDatabase.resolveDataPath(q.slicePath!);
+    if (sliceAbs == null || !File(sliceAbs).existsSync()) return null;
+    return Image.file(
+      File(sliceAbs),
+      fit: BoxFit.contain,
+      errorBuilder: (_, _, _) => const SizedBox.shrink(),
+    );
+  }
+
   /// 放大查看（[_showZoom]）；「识别纠错入口 ›」滚到纸面正下方的
   /// 纠错区（OcrStemSection 自带「编辑题干」入口）。
   /// 注：Flutter 边框画不出虚线，这里用同色实线边（与板子色值一致，
@@ -2336,6 +2352,7 @@ class _DetailViewState extends ConsumerState<_DetailView> {
             confirmLabels: confirmLabels,
           ),
           correctOptionSavesImmediately: true,
+          fallbackImage: _optionFallbackImage(q),
         ),
         // 十九批 D1：编辑入口在题目信息 panel 底部（同一表单、同一
         // 保存／取消与脏检查；编辑态时标题行右侧显示保存／取消）。
@@ -2470,6 +2487,7 @@ class _DetailViewState extends ConsumerState<_DetailView> {
             _answerCtrl.text = value;
             _markDirty();
           },
+          fallbackImage: _optionFallbackImage(q),
           onConfirm: ({
             required List<String>? labels,
             required String? correctOption,

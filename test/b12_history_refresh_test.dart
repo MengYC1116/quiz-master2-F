@@ -160,7 +160,7 @@ void main() {
       expect(repo.recentlyViewedCalls, 2);
     });
 
-    test('无关 kind 的事件不触发重读', () async {
+    test('P1-A4：badges 等首页关联事件也触发重读（防止改题/复习后首页统计陈旧）', () async {
       final repo = _RefreshFakeRepo()
         ..historyList = [
           (question: _q('q-a', '题 A'), viewedAt: DateTime.now()),
@@ -171,8 +171,8 @@ void main() {
       DataChangeBus.instance.emit(
         const DataChangeEvent(kinds: {DataChangeKind.badges}),
       );
-      await Future.delayed(const Duration(milliseconds: 100));
-      expect(repo.recentlyViewedCalls, 1);
+      await _waitUntil(() => repo.recentlyViewedCalls == 2);
+      expect(repo.recentlyViewedCalls, 2);
       expect(
         container.read(homeProvider).history.map((e) => e.question.id).toList(),
         ['q-a'],

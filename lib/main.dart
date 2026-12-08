@@ -6,6 +6,7 @@ import 'package:path_provider/path_provider.dart';
 
 import 'app.dart';
 import 'data/database.dart';
+import 'services/flutter_lifecycle_hooks.dart';
 import 'services/single_instance.dart';
 
 /// 第一个实例持有的单实例锁（D-145）：顶层变量强引用，进程生命周期内
@@ -15,6 +16,8 @@ SingleInstanceGuard? _singleInstanceGuard;
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  PaintingBinding.instance.imageCache.maximumSizeBytes = 128 << 20;
+  registerFlutterFileLifecycleHooks();
   // 二十四批 D-253：安卓数据目录须先解析——path_provider 是异步的，
   // 而 AppDatabase.dataDirectoryPath() 是同步的；不解析就直接算，
   // 安卓上会得到相对路径 .local/share/quiz-master2，再在只读的

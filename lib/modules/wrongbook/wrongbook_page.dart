@@ -231,6 +231,7 @@ class _WrongbookViewState extends ConsumerState<_WrongbookView> {
   /// 导出流程控制器（懒建；测试注入口优先，见
   /// [WrongbookPage.exportControllerFactory]）。
   ExportFlowController? _exportController;
+  ExportConfirmSession? _exportSession;
 
   /// 公式栅格化器（打开确认步时创建 + 挂载，收尾时卸载；只在
   /// 生成时用到，后台盘点不需要它）。
@@ -359,6 +360,8 @@ class _WrongbookViewState extends ConsumerState<_WrongbookView> {
     _renameCtrl.dispose();
     _saveSearchNameCtrl.dispose();
     _batchAddTagCtrl?.dispose();
+    _exportSession?.dispose();
+    _exportSession = null;
     _exportRasterizer?.detach();
     super.dispose();
   }
@@ -658,15 +661,18 @@ class _WrongbookViewState extends ConsumerState<_WrongbookView> {
             });
           }
         }
+        _exportSession = null;
         _exportRasterizer?.detach();
         _exportRasterizer = null;
       },
     );
+    _exportSession = session;
     session.show(context);
   }
 
 
   void _snack(String msg, {String? actionLabel, VoidCallback? onAction}) {
+    if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(msg),
@@ -687,6 +693,7 @@ class _WrongbookViewState extends ConsumerState<_WrongbookView> {
       parentId: parentId,
       name: _newFolderCtrl.text.trim(),
     );
+    if (!mounted) return;
     if (msg != null) {
       _snack(msg);
       return;
@@ -701,6 +708,7 @@ class _WrongbookViewState extends ConsumerState<_WrongbookView> {
       return;
     }
     final msg = await _n.saveRename(f, name);
+    if (!mounted) return;
     if (msg != null) {
       // 整科判重拦下：改名框保持打开、让用户换个名字，不当未知错误报。
       _snack(msg);

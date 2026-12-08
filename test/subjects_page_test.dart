@@ -10,7 +10,6 @@ import 'package:quiz_master2/data/repository.dart';
 import 'package:quiz_master2/models/models.dart';
 import 'package:quiz_master2/modules/subjects/subjects_page.dart';
 import 'package:quiz_master2/theme/app_theme.dart';
-import 'package:quiz_master2/widgets/uikit.dart';
 
 Question _tq(
   String id,
@@ -462,32 +461,28 @@ void main() {
     });
   });
 
-  group('学科管理：封面样式', () {
-    testWidgets('封面块默认折起，展开后 6 样式 × 7 色，点即生效',
+  group('学科管理：封面颜色', () {
+    testWidgets('P1-G2 封面块默认折起，展开后 7 色可点，旧纹样已下线',
         (tester) async {
       final repo = FakeSubjectsRepo();
       await pumpSubjects(tester, repo: repo);
       await openSection(tester, '学科');
+      expect(find.text('错题本封面颜色'), findsOneWidget);
       expect(find.text('纯色折角'), findsNothing);
-      await tester.tap(find.text('错题本封面样式'));
+      await tester.tap(find.text('错题本封面颜色'));
       await tester.pumpAndSettle();
-      for (final label in ['纯色折角', '横线纹', '圆点', '方格纹', '斜纹', '双线框']) {
-        expect(find.text(label), findsWidgets);
+      for (final obsolete in ['纯色折角', '横线纹', '圆点', '方格纹', '斜纹', '双线框']) {
+        expect(find.text(obsolete), findsNothing);
       }
       for (final color in ['蓝', '绿', '红', '紫', '橙', '黄', '灰']) {
         expect(find.text(color), findsWidgets);
       }
-      expect(find.textContaining('当前封面：纯色折角 · 蓝色'), findsWidgets);
-      // 点数学的“圆点”样式：第一个“圆点”签属于数学。
-      await tester.tap(find.text('圆点').first);
-      await tester.pumpAndSettle();
-      expect(repo.subjectsList.first.coverStyle, 'dots');
-      expect(find.textContaining('当前封面：圆点 · 蓝色'), findsWidgets);
+      expect(find.textContaining('当前封面：蓝色'), findsWidgets);
       // 点数学的“绿”色：第一个“绿”签属于数学。
       await tester.tap(find.text('绿').first);
       await tester.pumpAndSettle();
       expect(repo.subjectsList.first.coverColor, 'green');
-      expect(find.textContaining('当前封面：圆点 · 绿色'), findsWidgets);
+      expect(find.textContaining('当前封面：绿色'), findsWidgets);
     });
   });
 
@@ -702,7 +697,7 @@ void main() {
             await openSection(tester, section);
           }
           await openSection(tester, '学科');
-          await tester.tap(find.text('错题本封面样式'));
+          await tester.tap(find.text('错题本封面颜色'));
           await tester.pumpAndSettle();
           expect(tester.takeException(), isNull);
         }
@@ -797,16 +792,15 @@ void main() {
       expect(colors.length, 16);
     });
 
-    testWidgets('SR-P2-55 点封面小图一次只保存一次：单套点按处理', (tester) async {
+    testWidgets('SR-P2-55 点封面颜色一次只保存一次', (tester) async {
       final repo = FakeSubjectsRepo();
       await pumpSubjects(tester, repo: repo);
       await openSection(tester, '学科');
-      await tester.tap(find.text('错题本封面样式'));
+      await tester.tap(find.text('错题本封面颜色'));
       await tester.pumpAndSettle();
-      // 第 3 个小图 = 数学的“圆点”样式（plain/lines/dots 顺序）。
-      await tester.tap(find.byType(QmCoverMini).at(2));
+      await tester.tap(find.text('绿').first);
       await tester.pumpAndSettle();
-      expect(repo.subjectsList.first.coverStyle, 'dots');
+      expect(repo.subjectsList.first.coverColor, 'green');
       expect(repo.saveSubjectCalls, 1);
     });
   });

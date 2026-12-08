@@ -842,8 +842,9 @@ void main() {
       await pumpOrganizePage(tester);
       expect(find.text('取消识别'), findsOneWidget);
       await tester.ensureVisible(find.text('取消识别'));
+      await tester.pump();
       await tester.tap(find.text('取消识别'));
-      await flushRounds(tester);
+      await flushRounds(tester, rounds: 20);
       expect(find.text('未识别，仅保留图片'), findsOneWidget);
       expect(find.text('重新识别'), findsOneWidget);
       expect(find.text('取消识别'), findsNothing);
@@ -861,8 +862,9 @@ void main() {
       await pumpDetailPage(tester);
       expect(find.text('取消识别'), findsOneWidget);
       await tester.ensureVisible(find.text('取消识别'));
+      await tester.pump();
       await tester.tap(find.text('取消识别'));
-      await flushRounds(tester);
+      await flushRounds(tester, rounds: 20);
       expect(find.text('未识别，仅保留图片'), findsOneWidget);
       expect(find.text('重新识别'), findsOneWidget);
       expect(find.text('取消识别'), findsNothing);

@@ -37,6 +37,7 @@ Question _q(String id, {required String subjectId}) => Question(
   sliceText: '题干占位文字',
   errorTypes: const ['概念不清'],
   isOrganized: true,
+  reviewJoined: true,
 );
 
 /// 建一张已到期的卡：建卡 + 3 天前答对一次（Good 首间隔 2 天）。
@@ -117,6 +118,24 @@ void main() {
       expect(dueIds, unorderedEquals(['q1', 'q3']));
       expect(await repo.fsrsDueTotal(scheduler: scheduler), dueIds.length);
       expect(await repo.fsrsDueTotal(scheduler: scheduler), 2);
+    });
+
+    test('P1-C1：已取消加入（reviewJoined=false）或未整理或孤儿卡不计入到期', () async {
+      final repo = await _seedMemoryRepo();
+      final scheduler = _testScheduler();
+      await repo.save(_q('q-ok', subjectId: 'math'));
+      await repo.save(_q('q-cancel', subjectId: 'math').copyWith(reviewJoined: false));
+      await repo.save(_q('q-unorg', subjectId: 'math').copyWith(isOrganized: false));
+      await _seedDueCard('q-ok');
+      await _seedDueCard('q-cancel');
+      await _seedDueCard('q-unorg');
+      await _seedDueCard('q-orphan-missing');
+      expect(await repo.fsrsDueQuestionIds(scheduler: scheduler), ['q-ok']);
+      expect(await repo.fsrsDueCountsBySubject(scheduler: scheduler), {
+        'math': 1,
+        'english': 0,
+        'politics': 0,
+      });
     });
   });
 }

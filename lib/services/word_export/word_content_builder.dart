@@ -31,8 +31,8 @@ import 'dart:typed_data';
 import 'package:docx_creator/docx_creator.dart';
 import 'package:image/image.dart' as img;
 
-import '../../modules/ocr/question_classifier.dart';
-import '../../modules/ocr/question_content.dart';
+import '../question_classifier.dart';
+import '../question_content.dart';
 import '../pdf_export/a_content_builder.dart';
 import '../pdf_export/answer_section.dart';
 import '../pdf_export/export_question_record.dart';
@@ -795,8 +795,11 @@ _CConverted _convertCQuestion({
             continue;
           }
           if (size.wasHeightCapped) imageShrunk = true;
+          final readyBytes = size.wasHeightCapped
+              ? (capPngTo300Dpi(bytes, size.widthPt) ?? bytes)
+              : bytes;
           addStandaloneImage(
-            bytes,
+            readyBytes,
             widthPt: size.widthPt,
             heightPt: size.heightPt,
             isFormula: false,

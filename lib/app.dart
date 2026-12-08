@@ -9,6 +9,7 @@ import '../data/database.dart';
 import '../data/repository.dart';
 import '../data/restore_journal.dart';
 import '../models/models.dart';
+import '../services/flutter_lifecycle_hooks.dart';
 import '../services/ocr_queue.dart';
 import '../services/recheck_reminder.dart';
 import '../state/badge_counts_provider.dart';
@@ -65,7 +66,10 @@ String resolveStartupRoute(String startupPage, String? lastRoute) {
 /// 旧 `_refreshBadges` + `badgeVersion` 手动链已删除。
 /// 路由、Navigator、提醒弹窗等应用级临时状态仍留根组件 State。
 class QuizMasterApp extends ConsumerStatefulWidget {
-  const QuizMasterApp({super.key});
+  const QuizMasterApp({super.key, this.clock});
+
+  /// 可选时钟注入（默认 [DateTime.now]，供测试隔离 20:00 提醒墙钟依赖）。
+  final DateTime Function()? clock;
 
   @override
   ConsumerState<QuizMasterApp> createState() => _QuizMasterAppState();
@@ -107,23 +111,28 @@ class _QuizMasterAppState extends ConsumerState<QuizMasterApp> {
   // 更新时应用并回调清掉（见 WrongbookPage.pendingSearch）。
   ({Map<String, dynamic> conditions, String label})? _pendingPaletteSearch;
   final _navigatorKey = GlobalKey<NavigatorState>();
+  final _modalTracker = _ModalRouteTracker();
 
   late final QuestionRepository repo = QuestionRepository(AppDatabase.instance);
 
   @override
   void initState() {
     super.initState();
+    registerFlutterFileLifecycleHooks();
+    AppDatabase.onBeforeDatabaseMaintenance = () async {
+      await OcrWorker.instanceOrNull?.stop();
+    };
+    AppDatabase.onAfterDatabaseMaintenance = () async {
+      if (Platform.environment['FLUTTER_TEST'] != 'true') {
+        unawaited(OcrWorker.ensureStarted());
+      }
+    };
     // 十九批 A4：全局 Ctrl+K / Cmd+K 呼出命令面板（任意页面）。
     // 不用 Shortcuts/Focus——文本框聚焦时方向键等会被文本框的
     // 默认快捷键先吞掉；HardwareKeyboard 在焦点派发之前拦截。
     HardwareKeyboard.instance.addHandler(_handleGlobalKey);
-    // 十三批 M3：应用启动时启动 OCR 后台 worker（幂等；启动时回收过期租约）。
-    // 启动失败不抛（worker 内部已兜底），绝不拖垮应用启动。
-    // flutter test 下不启动（FLUTTER_TEST=true）：避免 widget 测试里
-    // 后台轮询碰库；单测直接构造 OcrWorker，不走单例。
-    if (Platform.environment['FLUTTER_TEST'] != 'true') {
-      unawaited(OcrWorker.ensureStarted());
-    }
+    // P1-A3：OcrWorker 推迟至 _onSettingsReady 首次成功读库后再启动，
+    // 避免开库失败进入恢复屏时后台 worker 每 5 秒重复尝试开库抢锁。
   }
 
   @override
@@ -139,7 +148,9 @@ class _QuizMasterAppState extends ConsumerState<QuizMasterApp> {
     if (event.logicalKey != LogicalKeyboardKey.keyK) return false;
     final kb = HardwareKeyboard.instance;
     if (!kb.isControlPressed && !kb.isMetaPressed) return false;
-    if (!mounted || CommandPalette.isOpen) return true;
+    if (!mounted || CommandPalette.isOpen || _modalTracker.hasPopup) {
+      return false;
+    }
     _openCommandPalette();
     return true;
   }
@@ -152,7 +163,7 @@ class _QuizMasterAppState extends ConsumerState<QuizMasterApp> {
   void _openCommandPalette() {
     final ctx = _navigatorKey.currentContext;
     if (ctx == null || !ctx.mounted) return;
-    if (CommandPalette.isOpen) return;
+    if (CommandPalette.isOpen || _modalTracker.hasPopup) return;
     unawaited(
       showDialog<void>(
         context: ctx,
@@ -166,6 +177,9 @@ class _QuizMasterAppState extends ConsumerState<QuizMasterApp> {
               conditions: conditions,
               label: label,
             );
+            // P1-A2：如果在详情页/子页栈内按 Ctrl+K 选条跳转，先把栈顶
+            // 推回根路由再切去 /wrongbook，避免子页叠在上面挡住错题本。
+            _navigatorKey.currentState?.popUntil((r) => r.isFirst);
             if (_route != '/wrongbook') {
               _go('/wrongbook');
             } else {
@@ -207,6 +221,10 @@ class _QuizMasterAppState extends ConsumerState<QuizMasterApp> {
         if (!_userNavigated) _route = initial;
         _showBackupError = backupFailed;
       });
+      // P1-A3：数据库已确认正常打开后再启动 OCR 后台 worker（幂等）。
+      if (Platform.environment['FLUTTER_TEST'] != 'true') {
+        unawaited(OcrWorker.ensureStarted());
+      }
       // B4.1：设置读到后、首帧后判断一次到期复习提醒（只在启动时弹一次）。
       WidgetsBinding.instance.addPostFrameCallback(
         (_) => _maybeShowRecheckReminder(),
@@ -245,7 +263,7 @@ class _QuizMasterAppState extends ConsumerState<QuizMasterApp> {
         scheduler: ref.read(reviewSchedulerProvider),
       );
       final last = await repo.lastRecheckReminderDate();
-      final now = DateTime.now();
+      final now = (widget.clock ?? DateTime.now)();
       if (!shouldShowRecheckReminder(
         notifyEnabled: settings.notifyEnabled,
         notifyTime: settings.notifyTime,
@@ -391,6 +409,7 @@ class _QuizMasterAppState extends ConsumerState<QuizMasterApp> {
       title: 'quiz-master2',
       debugShowCheckedModeBanner: false,
       navigatorKey: _navigatorKey,
+      navigatorObservers: [_modalTracker],
       theme: AppTheme.light(scale: scale),
       darkTheme: AppTheme.dark(scale: scale),
       themeMode: _themeModeFor(settings),
@@ -674,5 +693,34 @@ class _QuizMasterAppState extends ConsumerState<QuizMasterApp> {
           onGoSettings: () => _goSettings(group: 'exams'),
         );
     }
+  }
+}
+
+/// P1-A2：追踪挂在根 Navigator 上的模态弹窗路由，防止弹出对话框/表单期间
+/// `Ctrl+K` 仍叠开命令面板。
+class _ModalRouteTracker extends NavigatorObserver {
+  final Set<Route<dynamic>> _popups = {};
+
+  bool get hasPopup => _popups.isNotEmpty;
+
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    if (route is PopupRoute) _popups.add(route);
+  }
+
+  @override
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    _popups.remove(route);
+  }
+
+  @override
+  void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    _popups.remove(route);
+  }
+
+  @override
+  void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) {
+    if (oldRoute != null) _popups.remove(oldRoute);
+    if (newRoute is PopupRoute) _popups.add(newRoute);
   }
 }

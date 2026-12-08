@@ -235,6 +235,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       if (text.trim().isNotEmpty) {
         await OcrWorker.instanceOrNull?.notifyApiKeySaved();
       }
+      if (!mounted) return;
       _apiKeyController.clear();
       await _loadKeyStatus();
       _snack(text.trim().isEmpty ? 'BigModel API Key 已清除' : 'BigModel API Key 已保存');
@@ -252,6 +253,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     setState(() => _keyBusy = true);
     try {
       await _keyStore.clearApiKey();
+      if (!mounted) return;
       _apiKeyController.clear();
       await _loadKeyStatus();
       _snack('BigModel API Key 已清除');
@@ -476,6 +478,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           '将用备份文件「${_restoreFileName ?? '备份文件'}」（$pendingQuestions 道题）覆盖现在的题库（当前 $_questionCount 道题）：现在的题会被替换掉，覆盖后找不回来。确定恢复吗？',
       confirmLabel: '确认恢复，覆盖当前题库',
     );
+    if (!mounted) return;
     if (!ok) {
       setState(() {
         _restoreData = null;
@@ -513,6 +516,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       _snack('这个文件不是 quiz-master2 的备份，恢复不了');
       return;
     }
+    if (!mounted) return;
     setState(() {
       _restoreFileName = result!.files.single.name;
       _restoreData = parsed.data;
@@ -629,6 +633,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     final preview = _cachePreview;
     if (preview == null) return;
     final deleted = await _controller.clearCache(preview);
+    if (!mounted) return;
     setState(() {
       _cacheCleanedMb = preview.mb;
       _cachePreview = _controller.scanCache();
@@ -653,6 +658,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       _snack('没加上，稍后再试');
       return;
     }
+    if (!mounted) return;
     _examNameController.clear();
     setState(() => _newExamDate = null);
     await _loadExamEvents();
@@ -665,7 +671,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       firstDate: DateTime(2000),
       lastDate: DateTime(2100),
     );
-    if (picked == null) return;
+    if (!mounted || picked == null) return;
     setState(() => _newExamDate = dateOnly(picked));
   }
 
@@ -1006,7 +1012,6 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   Widget _buildReview() {
     return Column(
       children: [
-        _row('加入方式', const SizedBox.shrink()),
         // 2026-11-25 口径迁移 §5 第 8 项 (a)：「复查间隔」
         //（recheckIntervalDays）与「几次自查算已解决」（cureChecks）
         // 两行已隐藏——新流程不读这两个设置，留着会误导。
@@ -1085,17 +1090,6 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   Widget _buildWrongbook() {
     return Column(
       children: [
-        _row(
-          '默认视图',
-          _segmented<String>(
-            value: _s.wrongbookView,
-            options: const [
-              QmSegmentOption(value: 'large', label: '大卡片'),
-              QmSegmentOption(value: 'compact', label: '紧凑列表'),
-            ],
-            onChanged: (v) => _apply(_s.copyWith(wrongbookView: v)),
-          ),
-        ),
         _row(
           '默认排序',
           _segmented<String>(
@@ -1408,7 +1402,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         // P1-H3：填 key 即同意题图自动上云识别——输入区下写明，
         // 不让“图片将发送至 BigModel 云端识别”只存在于文档里。
         Text(
-          '图片将发送至 BigModel 云端识别',
+          '图片（OCR）与学科名（自动英文翻译）将发送至 BigModel 云端',
           style: TextStyle(
             fontSize: R10Tokens.settingsRowDescFontSize,
             color: palette.muted,

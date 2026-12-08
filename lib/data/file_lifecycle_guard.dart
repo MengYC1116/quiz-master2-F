@@ -58,8 +58,6 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart' show debugPrint;
-import 'package:flutter/painting.dart' show FileImage, PaintingBinding;
 import 'package:path/path.dart' as p;
 
 /// 进程内统一文件操作锁（全局单例）。
@@ -238,25 +236,32 @@ class FileLifecycleGuard {
   /// 负责真正删文件（成功路径须自己调 `file.delete()`）。
   Future<void> Function(File file)? debugDeleteAttemptForTest;
 
+  /// P1-E5：逐出图片缓存与写日志的 Flutter 钩子（P0-N1 修复：保持
+  /// lib/data/ 为纯 Dart，不直接 import package:flutter/*，由 Flutter
+  /// 入口及测试引导注册；纯 Dart CLI / worker 进程不注册，静默跳过）。
+  static Future<void> Function(List<String> imagePaths)? onEvictImageFiles;
+  static void Function(String message)? onLog;
+
+  static void _log(String message) {
+    final logger = onLog;
+    if (logger != null) {
+      logger(message);
+    } else {
+      stderr.writeln(message);
+    }
+  }
+
   /// P1-E5：逐出 [absolutePaths] 里图片文件的图片缓存。
-  /// 先逐个 evict 裸 FileImage 键，再一次 `clear()` + `clearLiveImages()`
-  ///（只调 `clear()` 不够：正显示的旧图以 live 条目留在缓存里，
-  /// 见 evictCachedFileImage 的 FR-05 注释）。非图片路径跳过；
-  /// 未初始化 PaintingBinding（如纯 Dart 上下文）时静默跳过——
+  /// 非图片路径跳过；未注册 Flutter 钩子（如纯 Dart 上下文）时静默跳过——
   /// 逐出只是“放句柄”的 best-effort，不得阻断删除本身。
   Future<void> evictImageFiles(Iterable<String> absolutePaths) async {
     final images =
         absolutePaths.where(_isImagePath).toList(growable: false);
     if (images.isEmpty) return;
+    final evictor = onEvictImageFiles;
+    if (evictor == null) return;
     try {
-      for (final path in images) {
-        try {
-          await FileImage(File(path)).evict();
-        } catch (_) {}
-      }
-      final cache = PaintingBinding.instance.imageCache;
-      cache.clear();
-      cache.clearLiveImages();
+      await evictor(images);
     } catch (_) {
       // Binding 未初始化等：逐出失败不阻断删除，重试删会兜底。
     }
@@ -267,7 +272,7 @@ class FileLifecycleGuard {
       evictImageFiles([absolutePath]);
 
   /// P1-E5：带有限重试的文件动作（删 / 改名共用）。
-  /// [attempt] 抛错即重试；耗尽返回 false 并记一条 debugPrint。
+  /// [attempt] 抛错即重试；耗尽返回 false 并记一条日志。
   Future<bool> _attemptWithRetry(
     Future<void> Function() attempt, {
     required String label,
@@ -278,7 +283,7 @@ class FileLifecycleGuard {
         return true;
       } catch (_) {
         if (i == deleteMaxAttempts - 1) {
-          debugPrint(
+          _log(
             'P1-E5：$label 重试 $deleteMaxAttempts 次仍失败，留给孤儿清理兜底',
           );
           return false;

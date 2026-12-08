@@ -400,10 +400,12 @@ void main() {
         onSave: (s) => _lastSavedForTest = s,
       );
       expect(_paragraphCardCount(tester), 2);
+      // P1-D3 / D-268：表格改走 _DraftTable，TextField 里只编辑单元格文字
+      // ‘格’，不再暴露 `<table><tr><td>` HTML 源码；保存仍精确还原。
       expect(_draftTexts(tester), [
         '前 ',
         ' 后\n',
-        '<table><tr><td>格</td></tr></table>',
+        '格',
         '\n尾 ',
         ' 末',
       ]);

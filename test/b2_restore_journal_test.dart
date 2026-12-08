@@ -622,14 +622,19 @@ void main() {
             await workerDir.delete(recursive: true);
           } catch (_) {}
         });
-        final proc = await _startWorker(workerDir, 'loop');
+        final stderrBuf = StringBuffer();
+        final proc = await _startWorker(workerDir, 'loop', stderrBuf: stderrBuf);
         try {
           final reached = await _waitForLine(
             proc,
             (line) => line.startsWith('VERSION='),
             atLeast: 50,
           );
-          expect(reached, isTrue, reason: 'worker 未跑到 VERSION=50');
+          expect(
+            reached,
+            isTrue,
+            reason: 'worker 未跑到 VERSION=50；stderr=${stderrBuf.toString()}',
+          );
           proc.kill(ProcessSignal.sigkill);
           await proc.exitCode.timeout(const Duration(seconds: 10));
           final formal = File(p.join(workerDir.path, restoreJournalFileName));
@@ -655,14 +660,23 @@ void main() {
             await workerDir.delete(recursive: true);
           } catch (_) {}
         });
-        final proc = await _startWorker(workerDir, 'write-tmp-only');
+        final stderrBuf = StringBuffer();
+        final proc = await _startWorker(
+          workerDir,
+          'write-tmp-only',
+          stderrBuf: stderrBuf,
+        );
         try {
           final written = await _waitForLine(
             proc,
             (line) => line == 'TMP_WRITTEN',
             atLeast: 1,
           );
-          expect(written, isTrue, reason: 'worker 未写好 tmp');
+          expect(
+            written,
+            isTrue,
+            reason: 'worker 未写好 tmp；stderr=${stderrBuf.toString()}',
+          );
           proc.kill(ProcessSignal.sigkill);
           await proc.exitCode.timeout(const Duration(seconds: 10));
           final store2 = RestoreJournalStore(dataDir: workerDir);
@@ -763,7 +777,11 @@ String _dartExecutable() {
   return 'dart';
 }
 
-Future<Process> _startWorker(Directory workerDir, String mode) async {
+Future<Process> _startWorker(
+  Directory workerDir,
+  String mode, {
+  StringBuffer? stderrBuf,
+}) async {
   final repoRoot = _repoRoot();
   final workerFile = File(p.join(workerDir.path, 'journal_worker.dart'));
   await workerFile.writeAsString(_workerSource);
@@ -775,14 +793,16 @@ Future<Process> _startWorker(Directory workerDir, String mode) async {
     workerDir.path,
     mode,
   ]);
-  // worker 的 stderr 先接住，避免管道阻塞；失败时测试里能看到。
-  proc.stderr.transform(const SystemEncoding().decoder).listen((_) {});
+  // worker 的 stderr 接住并记录，避免管道阻塞、同时失败时直接暴露编译/运行错。
+  proc.stderr.transform(const SystemEncoding().decoder).listen((chunk) {
+    stderrBuf?.write(chunk);
+  });
   return proc;
 }
 
 /// 等待 worker 输出满足 [matches] 的行至少 [atLeast] 次（VERSION 行是
 /// 累计输出，atLeast 指解析出的最大版本号；TMP_WRITTEN 只需 1 次）。
-/// 超时 60 秒返回 false。
+/// 子进程提前结束或超时 60 秒返回 false。
 Future<bool> _waitForLine(
   Process proc,
   bool Function(String line) matches, {
@@ -794,17 +814,27 @@ Future<bool> _waitForLine(
   sub = proc.stdout
       .transform(const SystemEncoding().decoder)
       .transform(const LineSplitter())
-      .listen((line) {
-        if (!matches(line)) return;
-        if (line.startsWith('VERSION=')) {
-          best = int.tryParse(line.substring('VERSION='.length)) ?? best;
-          if (best >= atLeast && !completer.isCompleted) {
+      .listen(
+        (line) {
+          if (!matches(line)) return;
+          if (line.startsWith('VERSION=')) {
+            best = int.tryParse(line.substring('VERSION='.length)) ?? best;
+            if (best >= atLeast && !completer.isCompleted) {
+              completer.complete(true);
+            }
+          } else if (!completer.isCompleted) {
             completer.complete(true);
           }
-        } else if (!completer.isCompleted) {
-          completer.complete(true);
-        }
-      });
+        },
+        onDone: () {
+          if (!completer.isCompleted) completer.complete(false);
+        },
+      );
+  unawaited(
+    proc.exitCode.then((_) {
+      if (!completer.isCompleted) completer.complete(false);
+    }),
+  );
   try {
     return await completer.future.timeout(
       const Duration(seconds: 60),

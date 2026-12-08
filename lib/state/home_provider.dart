@@ -175,10 +175,18 @@ class HomeNotifier extends Notifier<HomeState> {
     // `load()` 重读历史（不用 `ref.invalidateSelf`，那会把 state
     // 重置回 loading、首页闪一下加载卡）。只响应与历史相关的 kind，
     // 其余事件忽略。订阅在 Provider 销毁时取消，销毁后不再接收事件。
+    // P1-A4：同时订阅 recentlyViewed / badges / questions / reviewRecords /
+    // subjects / settings，避免改学科、删题、复习后首页统计陈旧。
     final subscription = DataChangeBus.instance.stream.listen((event) {
-      if (event.kinds.contains(DataChangeKind.recentlyViewed)) {
-        // load() 自己有 try/catch：订阅回调异常不反噬到事件发布方
-        //（记录查看的写库侧），重读失败只翻 loadError、旧内容留住。
+      const relevant = {
+        DataChangeKind.recentlyViewed,
+        DataChangeKind.badges,
+        DataChangeKind.questions,
+        DataChangeKind.reviewRecords,
+        DataChangeKind.subjects,
+        DataChangeKind.settings,
+      };
+      if (event.kinds.any(relevant.contains)) {
         unawaited(load());
       }
     });

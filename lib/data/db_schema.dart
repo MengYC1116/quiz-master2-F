@@ -80,6 +80,10 @@ Future<QuizDatabase> openAtImpl(String dbPath) async {
       await _seed(db);
     },
     onBeforeOpen: (db) async {
+      await db.customStatement(
+        'CREATE INDEX IF NOT EXISTS idx_questions_subject_org_arch_created '
+        'ON questions(subject_id, is_organized, is_archived, created_at DESC)',
+      );
       await backfillCollectDoneIntoImpl(db);
       await backfillInterruptedImportsIntoImpl(db);
       // Win11 反馈包 5：老数据回填选项内容（读 ocr_raw 重解析，
@@ -322,6 +326,11 @@ Future<void> createTablesImpl(QuizDatabase db) async {
   // 十四批 M1：题型筛选索引（筛选查询走索引；字面量须与 _upgrade4To5 一字不差）。
   await db.customStatement(
     'CREATE INDEX idx_questions_question_type ON questions(question_type)',
+  );
+  // P1-J5：按学科/整理态/归档态/时间倒序筛选索引。
+  await db.customStatement(
+    'CREATE INDEX idx_questions_subject_org_arch_created '
+    'ON questions(subject_id, is_organized, is_archived, created_at DESC)',
   );
   // 十九批 A3：「我的查找」saved_searches 表（DDL 字面量须与
   // db_saved_searches.dart 的 savedSearchesTableDDL 及

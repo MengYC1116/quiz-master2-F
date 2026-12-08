@@ -44,10 +44,7 @@ void main() {
   late FormulaRasterizer rasterizer;
 
   setUp(() {
-    tempRoot = Directory(
-      '${Platform.environment['HOME']}/workspace/flutter-test-tmp'
-      '/b15-m1c-formula',
-    )..createSync(recursive: true);
+    tempRoot = Directory.systemTemp.createTempSync('qm2-b15-m1c-formula-');
     rasterizer = FormulaRasterizer();
   });
 

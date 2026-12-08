@@ -50,7 +50,7 @@ import '../data/database.dart';
 import '../data/file_lifecycle_guard.dart';
 import '../data/repository.dart';
 import '../models/models.dart';
-import '../modules/collect/batch_import.dart';
+import '../services/batch_import.dart';
 import '../services/import_guess.dart';
 import '../services/import_service.dart';
 import '../services/ocr_queue.dart';
@@ -330,10 +330,17 @@ int ocrEnqueueMissedCount(List<Question> questions, List<OcrJob> jobs) {
   return questions.where((q) => !enqueued.contains(q.id)).length;
 }
 
-/// 同 sourcePath 的拆分任务（待整理/已整理）所在页就是已拆页。
+/// 同 sourcePath 的拆分任务（待整理/已整理）或已落库题目所在页就是已拆页。
 /// sourcePath 是 `imports/<原任务 id>/...`，原任务 id 唯一，
 /// 重导入同一份文件不串（见 [CollectNotifier.load] 的 splitPagesBySource）。
-Set<int> splitPagesFor(List<CollectTask> all, CollectTask task) {
+/// P1-F3：同时纳入 [questions] 表同源题目的 `sourcePage`（或轻查得到的 [questionPages]），
+/// 防止用户点击“清理已整理”删除已整理任务行后，遗忘已拆页并允许重复拆题。
+Set<int> splitPagesFor(
+  List<CollectTask> all,
+  CollectTask task, {
+  List<Question> questions = const [],
+  Iterable<int> questionPages = const [],
+}) {
   if (task.sourcePath.isEmpty) return {};
   return {
     for (final t in all)
@@ -342,6 +349,9 @@ Set<int> splitPagesFor(List<CollectTask> all, CollectTask task) {
           (t.status == CollectStatus.pendingOrganize ||
               t.status == CollectStatus.done))
         t.page,
+    for (final q in questions)
+      if (q.sourcePath == task.sourcePath && q.sourcePage != null) q.sourcePage!,
+    ...questionPages,
   };
 }
 
@@ -811,7 +821,7 @@ class CollectNotifier extends Notifier<CollectState> {
         if (file.lengthSync() == 0) {
           failure = '文件损坏：文件为空，无法导入';
         } else if (path.toLowerCase().endsWith('.pdf') &&
-            _isEncryptedPdf(file)) {
+            await _isEncryptedPdf(file)) {
           failure = '这个 PDF 带密码，解开密码再导';
         }
       } catch (_) {
@@ -911,12 +921,29 @@ class CollectNotifier extends Notifier<CollectState> {
     state = state.copyWith(tasks: tasks);
   }
 
-  /// 加密 PDF 启发式检查：文件里出现 /Encrypt 标记即视为带密码。
-  bool _isEncryptedPdf(File file) {
+  /// 加密 PDF 启发式检查：异步读取首尾各 8KB，出现 /Encrypt 标记即视为带密码。
+  Future<bool> _isEncryptedPdf(File file) async {
     try {
-      final bytes = file.readAsBytesSync().take(4096).toList();
-      final head = String.fromCharCodes(bytes);
-      return head.contains('/Encrypt');
+      final raf = await file.open();
+      try {
+        final len = await raf.length();
+        final headLen = len < 8192 ? len : 8192;
+        final headBytes = await raf.read(headLen);
+        if (String.fromCharCodes(headBytes).contains('/Encrypt')) {
+          return true;
+        }
+        if (len > 8192) {
+          final tailOffset = len - 8192;
+          await raf.setPosition(tailOffset);
+          final tailBytes = await raf.read(8192);
+          if (String.fromCharCodes(tailBytes).contains('/Encrypt')) {
+            return true;
+          }
+        }
+        return false;
+      } finally {
+        await raf.close();
+      }
     } catch (_) {
       return false;
     }
@@ -1076,7 +1103,12 @@ class CollectNotifier extends Notifier<CollectState> {
     final pages = boxesByPage.keys.toList()..sort();
     // P1-2：保留任务重进再确认时，已拆过的页不再重复拆（同 sourcePath
     // 的拆分任务就是已拆页；sourcePath 含原任务 id，重导入不串）。
-    final alreadySplit = splitPagesFor(state.tasks, task);
+    final questionPages = await repo.splitSourcePagesFor(task.sourcePath);
+    final alreadySplit = splitPagesFor(
+      state.tasks,
+      task,
+      questionPages: questionPages,
+    );
     final boxedPages = <int>{
       for (final p in pages)
         if (!alreadySplit.contains(p) && boxesByPage[p]!.isNotEmpty) p,

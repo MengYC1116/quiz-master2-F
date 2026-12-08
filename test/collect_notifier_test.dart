@@ -80,6 +80,12 @@ class FakeCollectNotifierRepo extends QuestionRepository {
   Future<Question?> questionById(String id) async => questionsById[id];
 
   @override
+  Future<Set<int>> splitSourcePagesFor(String sourcePath) async => {
+    for (final q in questionsById.values)
+      if (q.sourcePath == sourcePath && q.sourcePage != null) q.sourcePage!,
+  };
+
+  @override
   Future<List<CollectTask>> collectTasks() async => List.of(tasks);
 
   @override
@@ -682,6 +688,35 @@ void main() {
       expect(
         container.read(collectProvider).tasks.map((t) => t.id),
         ['t-queued'],
+      );
+    });
+
+    test('P1-F3 splitPagesFor 计入 questions 表已拆出的同源页码', () {
+      final parent = CollectTask(
+        id: 't-parent',
+        name: 'book.pdf',
+        fileName: 'book.pdf',
+        subjectId: 'math',
+        status: CollectStatus.boxing,
+        pageCount: 3,
+        createdAt: DateTime(2026, 11, 10),
+        sourcePath: 'imports/t-parent/source.pdf',
+      );
+      final qPage1 = Question(
+        id: 'q1',
+        title: 'book.pdf · 第1页 · 第1题',
+        subjectId: 'math',
+        createdAt: DateTime(2026, 11, 10),
+        sourcePath: 'imports/t-parent/source.pdf',
+        sourcePage: 1,
+      );
+      expect(
+        splitPagesFor([parent], parent, questions: [qPage1]),
+        {1},
+      );
+      expect(
+        splitPagesFor([parent], parent, questionPages: const [1, 2]),
+        {1, 2},
       );
     });
   });

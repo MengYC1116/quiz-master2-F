@@ -335,6 +335,7 @@ class _CollectViewState extends ConsumerState<_CollectView> {
         );
       },
     );
+    if (!mounted) return;
     if (result == null) {
       // 取消中途退出：草稿已由编辑器保存，任务留“修框中”，
       // 下次点“继续修框”接着修。

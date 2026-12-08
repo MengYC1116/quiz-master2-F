@@ -11,8 +11,8 @@
 // 四种题数区分（不得混用）：圈定题数（筛选范围）/ 已选题数（本次
 // 选中，含排除题）/ 最终可印题数（盘点判定可印）/ 预计跳过题数
 // （已选非排除中不可印的题）。跳过题仍占 50 名额（C-14）。
-import '../../modules/ocr/ocr_figures.dart';
-import '../../modules/ocr/question_content.dart';
+import '../ocr_figures.dart';
+import '../question_content.dart';
 import 'content_guard.dart';
 import 'export_question_record.dart';
 import 'export_route.dart';

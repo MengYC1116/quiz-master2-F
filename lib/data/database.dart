@@ -408,6 +408,12 @@ class AppDatabase {
   /// B2：是否正处于备份恢复维护状态（测试用）。
   static bool get inRestoreMaintenance => _restoreMaintenance;
 
+  /// P1-A3：数据库维护（不可打开恢复 / 目录迁移）前后的生命周期回调，
+  /// 由应用入口注入（如暂停 / 重启后台 OcrWorker），保持 lib/data/ 不
+  /// 反向依赖 services/ocr_queue。
+  static Future<void> Function()? onBeforeDatabaseMaintenance;
+  static Future<void> Function()? onAfterDatabaseMaintenance;
+
   /// 数据库位置可改：设置页改位置后，把新路径写进默认数据目录下的
   /// `db_location.txt` 标记文件；下次启动先读标记文件，读到就用它。
   /// （设置本身存在数据库里，换库后读不到旧设置，所以位置必须存在库外。）
@@ -677,6 +683,18 @@ class AppDatabase {
   static Future<List<Question>> allQuestionsFrom(QuizDatabase db) =>
       allQuestionsFromImpl(db);
 
+  Future<Map<String, String>> activeReviewQuestionSubjectMap() async =>
+      activeReviewQuestionSubjectMapImpl(await db);
+
+  Future<int> pendingOrganizeCount() async =>
+      pendingOrganizeCountImpl(await db);
+
+  Future<Map<String, int>> pendingOrganizeBySubject() async =>
+      pendingOrganizeBySubjectImpl(await db);
+
+  Future<List<AttemptData>> attemptsForQuestion(String questionId) async =>
+      attemptsForQuestionImpl(await db, questionId);
+
   /// FSRS 全量迁移包2：只翻 `review_joined` 标志位，不播种 cause_records。
   static Future<bool> setReviewJoinedFlagInto(
     QuizDatabase db,
@@ -775,6 +793,14 @@ class AppDatabase {
 
   static Future<void> upsertQuestionInto(QuizDatabase db, Question q) =>
       upsertQuestionIntoImpl(db, q);
+
+  static Question questionFromDb(DbQuestion r) => _questionFromDb(r);
+
+  static Future<void> resetFsrsCardForContentChange(
+    QuizDatabase db,
+    String questionId,
+    int contentVersion,
+  ) => resetFsrsCardForContentChangeInto(db, questionId, contentVersion);
 
   static Future<void> deleteQuestionFrom(QuizDatabase db, String id) =>
       deleteQuestionFromImpl(db, id);

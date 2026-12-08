@@ -751,24 +751,47 @@ List<String> unbalancedLatexSegments(String markdown) {
 /// 实现上用正则先取 `$$...$$` 再取 `$...$`，避免 `$$` 被拆成两个 `$`。
 List<String> _extractMathSegments(String markdown) {
   final segments = <String>[];
-  // 先占位处理 $$...$$：把它们替换成等长空白，再扫 $...$。
-  final displayPattern = RegExp(r'\$\$(.+?)\$\$', dotAll: true);
-  var masked = markdown;
-  for (final m in displayPattern.allMatches(markdown)) {
-    segments.add(m.group(1)!);
-  }
-  masked = markdown.replaceAllMapped(
-    displayPattern,
-    (m) => ' ' * m.group(0)!.length,
-  );
-  final inlinePattern = RegExp(r'\$(.+?)\$', dotAll: true);
-  for (final m in inlinePattern.allMatches(masked)) {
-    segments.add(m.group(1)!);
-  }
-  // 孤 `$`：掩掉已配对的段后还剩奇数个 `$` 即定界符不成对。
-  final remainingDollars = RegExp(r'(?<!\\)\$').allMatches(masked).length;
-  if (remainingDollars.isOdd) {
-    segments.add('<unpaired-\$>');
+  var i = 0;
+  final n = markdown.length;
+  while (i < n) {
+    final ch = markdown[i];
+    if (ch == '\\' && i + 1 < n) {
+      i += 2;
+      continue;
+    }
+    if (ch != '\$') {
+      i++;
+      continue;
+    }
+    final isDisplay = i + 1 < n && markdown[i + 1] == '\$';
+    final openLen = isDisplay ? 2 : 1;
+    var j = i + openLen;
+    var closeIdx = -1;
+    while (j < n) {
+      final c = markdown[j];
+      if (c == '\\' && j + 1 < n) {
+        j += 2;
+        continue;
+      }
+      if (isDisplay) {
+        if (c == '\$' && j + 1 < n && markdown[j + 1] == '\$') {
+          closeIdx = j;
+          break;
+        }
+      } else {
+        if (c == '\$') {
+          closeIdx = j;
+          break;
+        }
+      }
+      j++;
+    }
+    if (closeIdx < 0) {
+      segments.add('<unpaired-\$>');
+      break;
+    }
+    segments.add(markdown.substring(i + openLen, closeIdx));
+    i = closeIdx + openLen;
   }
   return segments;
 }
@@ -776,24 +799,47 @@ List<String> _extractMathSegments(String markdown) {
 /// 一段公式文本里的 () [] {} 是否配对（转义括号不计）。
 bool _isBracketBalanced(String segment) {
   if (segment == '<unpaired-\$>') return false;
-  const pairs = {'(': ')', '[': ']', '{': '}'};
-  const closers = {')', ']', '}'};
   final stack = <String>[];
-  final units = segment.runes.toList();
-  for (var i = 0; i < units.length; i++) {
-    final ch = String.fromCharCode(units[i]);
-    // 反斜杠转义：下一个字符不参与括号判定。
+  final n = segment.length;
+  var i = 0;
+  while (i < n) {
+    final ch = segment[i];
     if (ch == '\\') {
-      i++;
+      if (segment.startsWith(r'\left', i) &&
+          i + 5 < n &&
+          !RegExp(r'[a-zA-Z]').hasMatch(segment[i + 5])) {
+        stack.add(r'\left');
+        if (segment[i + 5] == '\\' && i + 6 < n) {
+          i += 7;
+        } else {
+          i += 6;
+        }
+        continue;
+      }
+      if (segment.startsWith(r'\right', i) &&
+          i + 6 < n &&
+          !RegExp(r'[a-zA-Z]').hasMatch(segment[i + 6])) {
+        if (stack.isEmpty || stack.removeLast() != r'\left') return false;
+        if (segment[i + 6] == '\\' && i + 7 < n) {
+          i += 8;
+        } else {
+          i += 7;
+        }
+        continue;
+      }
+      i += 2;
       continue;
     }
-    if (pairs.containsKey(ch)) {
-      stack.add(ch);
-    } else if (closers.contains(ch)) {
-      if (stack.isEmpty) return false;
-      final open = stack.removeLast();
-      if (pairs[open] != ch) return false;
+    if (ch == '{') {
+      stack.add('{');
+    } else if (ch == '}') {
+      if (stack.isEmpty || stack.removeLast() != '{') return false;
+    } else if (ch == '(' || ch == '[') {
+      stack.add('(');
+    } else if (ch == ')' || ch == ']') {
+      if (stack.isEmpty || stack.removeLast() != '(') return false;
     }
+    i++;
   }
   return stack.isEmpty;
 }

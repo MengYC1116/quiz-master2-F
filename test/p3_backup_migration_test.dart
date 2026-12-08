@@ -755,6 +755,54 @@ void main() {
         DbMigrationOutcome.sameLocation,
       );
     });
+
+    test('P1-I2：禁止迁移到相对路径、磁盘根目录、父子目录或无库却含孤儿媒体目录的目标', () async {
+      final src = await sourceWithFiles();
+      expect(
+        await AppDatabase.migrateDataFiles(src.path, 'relative_dir'),
+        DbMigrationOutcome.failed,
+      );
+      final rootDir = p.dirname(src.path) == src.path
+          ? src.path
+          : p.rootPrefix(src.path);
+      expect(
+        await AppDatabase.migrateDataFiles(src.path, rootDir),
+        DbMigrationOutcome.failed,
+      );
+      expect(
+        await AppDatabase.migrateDataFiles(src.path, p.join(src.path, 'sub')),
+        DbMigrationOutcome.failed,
+      );
+      expect(
+        await AppDatabase.migrateDataFiles(src.path, p.dirname(src.path)),
+        DbMigrationOutcome.failed,
+      );
+      final orphanTarget = Directory(p.join(tmp.path, 'orphan-only'))
+        ..createSync();
+      Directory(p.join(orphanTarget.path, 'slices')).createSync();
+      expect(
+        await AppDatabase.migrateDataFiles(
+          src.path,
+          orphanTarget.path,
+          overwrite: true,
+        ),
+        DbMigrationOutcome.failed,
+      );
+    });
+
+    test('P1-I1：setCustomDataDirectory 拒绝相对路径与磁盘根目录', () async {
+      await expectLater(
+        () => AppDatabase.instance.setCustomDataDirectory('relative/dir'),
+        throwsArgumentError,
+      );
+      final rootDir = p.rootPrefix(tmp.path);
+      if (rootDir.isNotEmpty) {
+        await expectLater(
+          () => AppDatabase.instance.setCustomDataDirectory(rootDir),
+          throwsArgumentError,
+        );
+      }
+    });
   });
 
   group('P3 空间占用显示', () {

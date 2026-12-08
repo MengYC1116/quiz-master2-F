@@ -52,8 +52,8 @@ import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'package:pdf/widgets.dart' as pw;
 
-import '../../modules/ocr/formula_crop.dart';
-import '../../modules/ocr/question_content.dart';
+import '../formula_crop.dart';
+import '../question_content.dart';
 import '../../services/ocr_key_store.dart';
 import 'a_content_builder.dart';
 import 'answer_section.dart';

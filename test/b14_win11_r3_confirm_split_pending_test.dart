@@ -77,6 +77,9 @@ class _BlockingSplitRepo extends QuestionRepository {
   }) async {}
 
   @override
+  Future<Set<int>> splitSourcePagesFor(String sourcePath) async => const {};
+
+  @override
   Future<void> confirmSplit({
     required CollectTask originalTask,
     required List<Question> questions,

@@ -35,6 +35,48 @@ part of 'database.dart';
 /// 存在文件”的合并式迁移——方案只定了覆盖/保留/取消三选一，未定
 /// 合并口径；且只改这里也到不了覆盖对话框（设置页的对话框由
 /// `databaseExistsAt` 触发，只认库文件），见 B2 报告。
+bool _isInvalidMigrationTarget(
+  String src,
+  String dst, {
+  required bool overwrite,
+}) {
+  if (!p.isAbsolute(src) || !p.isAbsolute(dst)) return true;
+  // 禁止以磁盘根目录为源或目标，也禁止源与目标互为父子目录。
+  if (p.equals(src, p.dirname(src)) || p.equals(dst, p.dirname(dst))) {
+    return true;
+  }
+  if (p.isWithin(src, dst) || p.isWithin(dst, src)) {
+    return true;
+  }
+  // B2-5b / P1-I2：目标没有正式库文件但已有 imports/ 或 slices/ 时，
+  // 哪怕点覆盖也拒绝，避免把非题库业务目录连带改名/覆盖。
+  if (overwrite && !AppDatabase.databaseExistsAt(dst)) {
+    for (final sub in ['imports', 'slices']) {
+      if (Directory(p.join(dst, sub)).existsSync()) return true;
+    }
+  }
+  return false;
+}
+
+Future<void> _renameDirectoryWithRetry(Directory dir, String backup) async {
+  final files = <String>[];
+  try {
+    for (final e in dir.listSync(recursive: true)) {
+      if (e is File) files.add(e.path);
+    }
+  } catch (_) {}
+  await FileLifecycleGuard.instance.evictImageFiles(files);
+  for (var i = 0; i < FileLifecycleGuard.deleteMaxAttempts; i++) {
+    try {
+      await dir.rename(backup);
+      return;
+    } catch (_) {
+      if (i == FileLifecycleGuard.deleteMaxAttempts - 1) rethrow;
+      await Future<void>.delayed(FileLifecycleGuard.deleteRetryDelay);
+    }
+  }
+}
+
 Future<DbMigrationOutcome> migrateDataFilesImpl(
   String sourceDir,
   String targetDir, {
@@ -51,9 +93,14 @@ Future<DbMigrationOutcome> migrateDataFilesImpl(
   final src = p.normalize(sourceDir);
   final dst = p.normalize(targetDir);
   // B2-5d：先清上次崩溃残留的 staging 目录（只清严格匹配的，
-  // 失败静默跳过，不阻塞本次迁移）。
-  await _deleteStaleMigrationStaging(dst);
+  // 失败静默跳过，不阻塞本次迁移；同位置迁移同样先清）。
+  if (p.isAbsolute(dst) && !p.equals(dst, p.dirname(dst))) {
+    await _deleteStaleMigrationStaging(dst);
+  }
   if (p.equals(src, dst)) return DbMigrationOutcome.sameLocation;
+  if (_isInvalidMigrationTarget(src, dst, overwrite: overwrite)) {
+    return DbMigrationOutcome.failed;
+  }
   if (!overwrite && AppDatabase.databaseExistsAt(dst)) {
     return DbMigrationOutcome.targetExists;
   }
@@ -155,7 +202,7 @@ Future<DbMigrationOutcome> migrateDataFilesImpl(
           final dir = Directory(p.join(dst, sub));
           if (dir.existsSync()) {
             final backup = p.join(dst, '$sub.old-$stamp');
-            await dir.rename(backup);
+            await _renameDirectoryWithRetry(dir, backup);
             backups.add((current: dir.path, backup: backup));
           }
         }
@@ -288,58 +335,68 @@ extension AppDatabaseStorage on AppDatabase {
       dbPathUsed ?? p.join(AppDatabase.dataDirectoryPath(), 'quiz-master2.db'),
     );
     final sourcePath = p.join(currentDir, 'quiz-master2.db');
-    if (p.equals(p.normalize(currentDir), p.normalize(dir))) {
+    final srcNorm = p.normalize(currentDir);
+    final dstNorm = p.normalize(dir);
+    if (p.equals(srcNorm, dstNorm)) {
       return DbMigrationOutcome.sameLocation;
     }
-    if (!overwrite && AppDatabase.databaseExistsAt(dir)) {
+    if (_isInvalidMigrationTarget(srcNorm, dstNorm, overwrite: overwrite)) {
+      return DbMigrationOutcome.failed;
+    }
+    if (!overwrite && AppDatabase.databaseExistsAt(dstNorm)) {
       return DbMigrationOutcome.targetExists;
     }
     final hadSource = File(sourcePath).existsSync();
     final targetExisted = Directory(dir).existsSync();
+    await AppDatabase.onBeforeDatabaseMaintenance?.call();
     try {
-      await _db?.close();
-    } catch (_) {}
-    _db = null;
-    _dbFuture = null;
-    // B2-5a：.old 备份先保留，等标记写成功后再删；写标记失败时回滚。
-    final backups = <({String current, String backup})>[];
-    final moved = <String>[];
-    final outcome = await AppDatabase.migrateDataFiles(
-      currentDir,
-      dir,
-      overwrite: overwrite,
-      onProgress: onProgress,
-      isCancelled: isCancelled,
-      keepBackups: true,
-      outBackups: backups,
-      outMoved: moved,
-    );
-    if (outcome != DbMigrationOutcome.migrated) return outcome;
-    final def = AppDatabase.testMarkerDirectory ?? _defaultDataDirectoryPath();
-    try {
-      await Directory(def).create(recursive: true);
-      await File(p.join(def, 'db_location.txt')).writeAsString(dir);
-    } catch (_) {
-      // 标记写失败：新位置复原，不留重复副本；旧位置与旧标记原地不动。
-      await AppDatabase.rollbackMigrationFiles(moved, backups);
-      if (!targetExisted) {
-        // 目标目录是本次新建的、回滚后已空，顺手删掉（非空删不掉，不强求）。
-        // 十四批 M2（P2-2）：经统一文件操作锁（仅删空目录）。
-        await FileLifecycleGuard.instance.deleteEmptyDirectory(
-          Directory(dir),
-        );
+      try {
+        await _db?.close();
+      } catch (_) {}
+      _db = null;
+      _dbFuture = null;
+      // B2-5a：.old 备份先保留，等标记写成功后再删；写标记失败时回滚。
+      final backups = <({String current, String backup})>[];
+      final moved = <String>[];
+      final outcome = await AppDatabase.migrateDataFiles(
+        currentDir,
+        dir,
+        overwrite: overwrite,
+        onProgress: onProgress,
+        isCancelled: isCancelled,
+        keepBackups: true,
+        outBackups: backups,
+        outMoved: moved,
+      );
+      if (outcome != DbMigrationOutcome.migrated) return outcome;
+      final def = AppDatabase.testMarkerDirectory ?? _defaultDataDirectoryPath();
+      try {
+        await Directory(def).create(recursive: true);
+        await File(p.join(def, 'db_location.txt')).writeAsString(dir);
+      } catch (_) {
+        // 标记写失败：新位置复原，不留重复副本；旧位置与旧标记原地不动。
+        await AppDatabase.rollbackMigrationFiles(moved, backups);
+        if (!targetExisted) {
+          // 目标目录是本次新建的、回滚后已空，顺手删掉（非空删不掉，不强求）。
+          // 十四批 M2（P2-2）：经统一文件操作锁（仅删空目录）。
+          await FileLifecycleGuard.instance.deleteEmptyDirectory(
+            Directory(dir),
+          );
+        }
+        return DbMigrationOutcome.failed;
       }
-      return DbMigrationOutcome.failed;
+      // 标记已确认写好：.old 备份可以删了。
+      for (final b in backups) {
+        await _deletePathQuietly(b.backup);
+      }
+      try {
+        await saveSetting('databaseLocation', dir);
+      } catch (_) {}
+      return hadSource
+          ? DbMigrationOutcome.migrated
+          : DbMigrationOutcome.noSourceDb;
+    } finally {
+      await AppDatabase.onAfterDatabaseMaintenance?.call();
     }
-    // 标记已确认写好：.old 备份可以删了。
-    for (final b in backups) {
-      await _deletePathQuietly(b.backup);
-    }
-    try {
-      await saveSetting('databaseLocation', dir);
-    } catch (_) {}
-    return hadSource
-        ? DbMigrationOutcome.migrated
-        : DbMigrationOutcome.noSourceDb;
   }
 }

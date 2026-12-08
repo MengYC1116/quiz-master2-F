@@ -284,7 +284,9 @@ String _flattenForScan(String segment) {
   text = text.replaceAll(RegExp(r'</(td|th)>'), ' ');
   text = text.replaceAll(RegExp(r'</(tr|table|div|p|li|ul|ol)>'), '\n');
   text = text.replaceAll(RegExp(r'<br\s*/?>'), '\n');
-  text = text.replaceAll(RegExp(r'<[^>]*>'), '');
+  // P1-D4：只剥离合法 HTML 标签（tag 名须以字母开头），避免把数学
+  // 不等号 `$x < 1$ B. $x > 2$` 当成 `<...>` 标签删掉整段。
+  text = text.replaceAll(RegExp(r'</?[a-zA-Z][a-zA-Z0-9]*(?:\s[^<>]*)?/?>'), '');
   return text;
 }
 

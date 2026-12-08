@@ -981,6 +981,65 @@ extension AppDatabaseQuestions on AppDatabase {
     );
   }
 
+  /// P1-F3：查某源文件已落库拆出题的页码集合（只查 source_page 列，不读大字段）。
+  Future<Set<int>> splitSourcePagesFor(String sourcePath) async {
+    if (sourcePath.isEmpty) return const {};
+    final d = await db;
+    final rows = await d
+        .customSelect(
+          'SELECT DISTINCT source_page FROM questions '
+          'WHERE source_path = ? AND source_page IS NOT NULL',
+          variables: [Variable.withString(sourcePath)],
+        )
+        .get();
+    return {
+      for (final r in rows)
+        if (r.data['source_page'] is int) r.data['source_page'] as int,
+    };
+  }
+
+  /// P1-E1（SR3-10）：切片自愈的局部列更新——事务内仅写回 `slicePath`/
+  /// `sliceWidth`/`sliceHeight`，并在新切片使待确认 OCR 过期时仅更新
+  /// `ocrRaw` 与 `contentVersion`，绝不覆盖用户并发修改的笔记/标签/答案等字段。
+  Future<void> applyHealedSlice({
+    required String questionId,
+    required String slicePath,
+    required int sliceWidth,
+    required int sliceHeight,
+    String? expectedOcrRaw,
+    String? staleOcrRaw,
+  }) async {
+    final d = await db;
+    await d.transaction(() async {
+      await (d.update(d.questions)..where((t) => t.id.equals(questionId)))
+          .write(
+            QuestionsCompanion(
+              slicePath: Value(slicePath),
+              sliceWidth: Value(sliceWidth),
+              sliceHeight: Value(sliceHeight),
+            ),
+          );
+      if (staleOcrRaw != null && expectedOcrRaw != null) {
+        await d.customUpdate(
+          'UPDATE questions SET ocr_raw = ?, content_version = content_version + 1 '
+          'WHERE id = ? AND ocr_raw = ?',
+          variables: [
+            Variable<String>(staleOcrRaw),
+            Variable<String>(questionId),
+            Variable<String>(expectedOcrRaw),
+          ],
+          updates: {d.questions},
+        );
+      }
+    });
+    DataChangeBus.instance.emit(
+      DataChangeEvent(
+        kinds: const {DataChangeKind.badges, DataChangeKind.questions},
+        questionId: questionId,
+      ),
+    );
+  }
+
   Future<void> deleteQuestion(String id) async {
     final d = await db;
     await AppDatabase.deleteQuestionFrom(d, id);
@@ -1195,3 +1254,58 @@ CauseRecordsCompanion _causeRecordCompanion(CauseRecord r) =>
       lastCountedSuccessAt: const Value.absent(),
       lastCountedSessionId: const Value.absent(),
     );
+
+/// P1-J1：轻量 SQL 映射——已整理、未归档、已加入复习的题 `id -> subject_id`，
+/// 避免 `fsrsDueQuestionIds` / `fsrsDueCountsBySubject` 全表反序列化整行 `Question`。
+Future<Map<String, String>> activeReviewQuestionSubjectMapImpl(
+  QuizDatabase db,
+) async {
+  final rows = await db
+      .customSelect(
+        'SELECT id, subject_id FROM questions '
+        'WHERE is_organized = 1 AND is_archived = 0 AND review_joined = 1',
+      )
+      .get();
+  return {
+    for (final row in rows)
+      row.data['id'] as String: row.data['subject_id'] as String,
+  };
+}
+
+/// P1-J1：轻量 SQL 聚合——未整理且未归档题数（左导航整理角标）。
+Future<int> pendingOrganizeCountImpl(QuizDatabase db) async {
+  final row = await db
+      .customSelect(
+        'SELECT COUNT(*) AS cnt FROM questions '
+        'WHERE is_organized = 0 AND is_archived = 0',
+      )
+      .getSingle();
+  return (row.data['cnt'] as int?) ?? 0;
+}
+
+/// P1-J1：轻量 SQL 聚合——各科未整理且未归档题数。
+Future<Map<String, int>> pendingOrganizeBySubjectImpl(QuizDatabase db) async {
+  final rows = await db
+      .customSelect(
+        'SELECT subject_id, COUNT(*) AS cnt FROM questions '
+        'WHERE is_organized = 0 AND is_archived = 0 '
+        'GROUP BY subject_id',
+      )
+      .get();
+  return {
+    for (final row in rows)
+      row.data['subject_id'] as String: (row.data['cnt'] as int?) ?? 0,
+  };
+}
+
+/// P1-J6：单题 attempts 查询（详情页状态卡不再全表扫 attempts）。
+Future<List<AttemptData>> attemptsForQuestionImpl(
+  QuizDatabase db,
+  String questionId,
+) async {
+  final rows =
+      await (db.select(db.attempts)
+            ..where((t) => t.questionId.equals(questionId)))
+          .get();
+  return rows.map(_attemptFromDb).toList();
+}

@@ -21,6 +21,7 @@ import 'package:quiz_master2/data/repository.dart';
 import 'package:quiz_master2/models/models.dart';
 import 'package:quiz_master2/modules/detail/question_detail_page.dart';
 import 'package:quiz_master2/modules/review/review_page.dart';
+import 'package:quiz_master2/state/repository_provider.dart';
 
 /// 左导航栏本体的 key（见 b8_1_subject_refresh_flow_test）。
 final _navBar = find.byKey(const ValueKey('qm-nav-bar'));
@@ -508,5 +509,117 @@ void main() {
       expect(_boardRow('洛必达法则'), findsNothing);
       expect(find.text('已用命令面板打开查找：试卷'), findsOneWidget);
     });
+
+    testWidgets('P1-G4 / P1-A2：深色模式下命令面板无白底，且模态弹窗打开时 Ctrl+K 被拦截', (
+      tester,
+    ) async {
+      await _seed();
+      final repo = QuestionRepository(AppDatabase.instance);
+      final current = await repo.settings();
+      await repo.saveSettings(current.copyWith(themeMode: 'dark'));
+      await _pumpApp(tester);
+
+      // 打开命令面板，检查深色模式下对话框背景不是白色（#FFFFFF）。
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      final palette = find.byKey(const ValueKey('command-palette'));
+      await _pumpUntil(
+        tester,
+        () => palette.evaluate().isNotEmpty,
+        reason: '深色模式下命令面板未打开',
+      );
+      final containers = tester.widgetList<Container>(
+        find.descendant(of: palette, matching: find.byType(Container)),
+      );
+      final hasWhiteBox = containers.any((c) {
+        final dec = c.decoration;
+        return dec is BoxDecoration && dec.color == const Color(0xFFFFFFFF);
+      });
+      expect(hasWhiteBox, isFalse);
+
+      // 关闭命令面板。
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await _pumpUntil(
+        tester,
+        () => palette.evaluate().isEmpty,
+        reason: 'Esc 未关闭命令面板',
+      );
+
+      // 打开一个模态弹窗后，按 Ctrl+K 不应弹出命令面板。
+      final navContext = tester.element(_navBar);
+      showDialog<void>(
+        context: navContext,
+        builder: (ctx) => const AlertDialog(title: Text('模态测试弹窗')),
+      );
+      await _pumpUntil(
+        tester,
+        () => find.text('模态测试弹窗').evaluate().isNotEmpty,
+        reason: '模态弹窗未打开',
+      );
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pump();
+      expect(palette, findsNothing);
+      Navigator.of(navContext).pop();
+      await tester.pump();
+    });
+
+    testWidgets(
+      'P1-H2：QuizMasterApp 启动期 settingsProvider 报 DatabaseOpenException 时落到恢复页，恢复后进入主壳',
+      (tester) async {
+        await _seed();
+        tester.view.physicalSize = const Size(1280, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        var shouldFail = true;
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              repositoryProvider.overrideWithValue(
+                _ToggleFailSettingsRepo(() => shouldFail),
+              ),
+            ],
+            child: const QuizMasterApp(),
+          ),
+        );
+        await _pumpUntil(
+          tester,
+          () => find.text('数据库打不开').evaluate().isNotEmpty,
+          reason: 'QuizMasterApp 未落到数据库恢复页',
+        );
+        expect(find.text('重试打开数据库'), findsOneWidget);
+
+        shouldFail = false;
+        await tester.ensureVisible(find.text('重试打开数据库'));
+        await tester.pump();
+        await tester.tap(find.text('重试打开数据库'));
+        await _pumpUntil(
+          tester,
+          () => find.text('快速收集').evaluate().isNotEmpty,
+          reason: '重试成功后未进入主壳首页',
+        );
+        expect(find.text('数据库打不开'), findsNothing);
+      },
+    );
   });
+}
+
+class _ToggleFailSettingsRepo extends QuestionRepository {
+  _ToggleFailSettingsRepo(this.shouldFail) : super(AppDatabase.instance);
+  final bool Function() shouldFail;
+
+  @override
+  Future<AppSettings> settings() async {
+    if (shouldFail()) {
+      throw DatabaseOpenException.fromCause(
+        dbPath: 'C:/fake/quiz-master2.db',
+        cause: StateError('injected open failure'),
+      );
+    }
+    return super.settings();
+  }
 }

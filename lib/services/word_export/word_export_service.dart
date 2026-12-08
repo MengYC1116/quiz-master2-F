@@ -34,8 +34,8 @@ import 'dart:typed_data';
 
 import 'package:docx_creator/docx_creator.dart';
 
-import '../../modules/ocr/formula_crop.dart';
-import '../../modules/ocr/question_content.dart';
+import '../formula_crop.dart';
+import '../question_content.dart';
 import '../../services/ocr_key_store.dart';
 import '../pdf_export/answer_section.dart';
 import '../pdf_export/content_guard.dart';

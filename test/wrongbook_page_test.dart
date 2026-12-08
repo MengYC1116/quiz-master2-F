@@ -799,10 +799,12 @@ void main() {
         of: find.text(name),
         matching: find.byType(AnimatedContainer),
       );
+      // P1-G2 / D-268：FakeWrongbookRepo 默认给数学设了 coverColor: 'green'，
+      // 英语/政治默认 coverColor: 'blue'；12 号书架不再写死按 subjectId 忽略 coverColor。
       const gradients = {
-        '数学': (Color(0xFF2B6BEB), Color(0xFF1743A6)),
-        '英语': (Color(0xFF0E9F6E), Color(0xFF066E4B)),
-        '政治': (Color(0xFFDE5148), Color(0xFFA92E28)),
+        '数学': (Color(0xFF0E9F6E), Color(0xFF066E4B)),
+        '英语': (Color(0xFF2B6BEB), Color(0xFF1743A6)),
+        '政治': (Color(0xFF2B6BEB), Color(0xFF1743A6)),
       };
       for (final entry in gradients.entries) {
         final container = tester.widget<AnimatedContainer>(

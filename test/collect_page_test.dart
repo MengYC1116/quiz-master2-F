@@ -19,6 +19,7 @@ import 'dart:ui' as ui;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quiz_master2/data/database.dart';
 import 'package:quiz_master2/data/repository.dart';
@@ -26,6 +27,8 @@ import 'package:quiz_master2/models/models.dart';
 import 'package:quiz_master2/modules/collect/collect_page.dart';
 import 'package:quiz_master2/services/import_service.dart';
 import 'package:quiz_master2/services/yolo_onnx_service.dart';
+import 'package:quiz_master2/state/collect_notifier.dart';
+import 'package:quiz_master2/state/repository_provider.dart';
 import 'package:quiz_master2/theme/app_theme.dart';
 
 late final Directory _testTmp;
@@ -289,6 +292,12 @@ class FakeRepo extends QuestionRepository {
   @override
   Future<Question?> questionById(String id) async => questionsById[id];
 
+  @override
+  Future<Set<int>> splitSourcePagesFor(String sourcePath) async => {
+    for (final q in questionsById.values)
+      if (q.sourcePath == sourcePath && q.sourcePage != null) q.sourcePage!,
+  };
+
   /// 草稿框（按任务 id 存，saveDraftBoxes 写入、boxesForTask 读出）。
   final Map<String, List<QuestionBox>> draftBoxes = {};
 
@@ -315,6 +324,10 @@ class FakeRepo extends QuestionRepository {
 
   /// SR2-25：为真时 saveRecentTask 抛错（注入确认尾部写库失败）。
   var failSaveRecentTask = false;
+  var hasOcrKey = false;
+
+  @override
+  Future<bool> hasOcrApiKey() async => hasOcrKey;
 
   @override
   Future<void> confirmSplit({
@@ -2558,6 +2571,62 @@ void main() {
       });
       await tester.pump();
       expect(find.text(hintText), findsNothing);
+    });
+
+    testWidgets('P1-B1：有 OCR key 时进入收集页不弹缺 key 提示', (tester) async {
+      const hintText =
+          '当前无 OCR key，题目将无识别文字，可在设置页填写 BigModel API Key';
+      CollectPage.resetNoOcrKeyHintForTest();
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final repo = FakeRepo([])..hasOcrKey = true;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light(),
+          home: Scaffold(
+            body: CollectPage(
+              repo: repo,
+              onOpenOrganize: () {},
+            ),
+          ),
+        ),
+      );
+      await tester.runAsync(() async {
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+      });
+      await tester.pump();
+      expect(find.text(hintText), findsNothing);
+    });
+
+    test('P0-1：YOLO 模型缺失时首次打开修框准备只给一次明确提示', () async {
+      YoloOnnxService.resetLoadStateForTest();
+      YoloOnnxService.resetModelMissingHintForTest();
+      addTearDown(() {
+        YoloOnnxService.resetLoadStateForTest();
+        YoloOnnxService.resetModelMissingHintForTest();
+      });
+      final repo = FakeRepo([]);
+      final container = ProviderContainer(
+        overrides: [repositoryProvider.overrideWithValue(repo)],
+      );
+      addTearDown(container.dispose);
+      final t = task('t-missing-yolo', '缺失模型测试', status: CollectStatus.needBox);
+      final missingYolo = YoloOnnxService(
+        questionModelAsset: 'assets/models/question/definitely-missing-test.onnx',
+      );
+      final first = await container
+          .read(collectProvider.notifier)
+          .prepareBoxEditor(t, yoloService: missingYolo);
+      expect(first.error, isNull);
+      expect(first.prep?.detectError, YoloOnnxService.modelMissingHint);
+
+      final second = await container
+          .read(collectProvider.notifier)
+          .prepareBoxEditor(t, yoloService: missingYolo);
+      expect(second.error, isNull);
+      expect(second.prep?.detectError, isNot(YoloOnnxService.modelMissingHint));
     });
   });
 }

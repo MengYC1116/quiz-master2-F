@@ -134,10 +134,9 @@ void main() {
   var counter = 0;
 
   setUp(() {
-    tempRoot =
-        Directory(
-          '${Directory.current.path}/../flutter-test-tmp/m4-acceptance-t${counter++}',
-        )..createSync(recursive: true);
+    tempRoot = Directory.systemTemp.createTempSync(
+      'qm2-m4-acceptance-${counter++}-',
+    );
   });
 
   tearDown(() {

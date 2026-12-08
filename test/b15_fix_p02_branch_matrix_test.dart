@@ -59,10 +59,9 @@ void main() {
   var counter = 0;
 
   setUp(() {
-    tempRoot =
-        Directory(
-          '${Directory.current.path}/../flutter-test-tmp/m1e-fix-p02-t${counter++}',
-        )..createSync(recursive: true);
+    tempRoot = Directory.systemTemp.createTempSync(
+      'qm2-m1e-fix-p02-${counter++}-',
+    );
   });
 
   tearDown(() {

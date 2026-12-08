@@ -5,6 +5,7 @@
 // 用 FakeRepo 覆盖 repository 调用（不碰真实数据库，不弹文件选择器）。
 import 'dart:io';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -90,6 +91,41 @@ class FakeSettingsRepo extends QuestionRepository {
   /// 读真实库，fake async 里永不完成，见 D-88）。
   @override
   Future<List<ExamEvent>> examEvents() async => const [];
+
+  @override
+  Future<
+    ({
+      List<int> bytes,
+      List<String> warnings,
+      List<String> brokenFiles,
+      BackupExportStatus status,
+    })
+  >
+  exportBackupZipWithReport() async => (
+    bytes: const <int>[1, 2, 3, 4],
+    warnings: const <String>[],
+    brokenFiles: const <String>[],
+    status: BackupExportStatus.complete,
+  );
+
+  @override
+  Future<void> setBackupFailed(bool failed) async {}
+}
+
+class _FakeSaveFilePicker extends FilePicker {
+  _FakeSaveFilePicker(this.savePath);
+  final String? savePath;
+
+  @override
+  Future<String?> saveFile({
+    String? dialogTitle,
+    String? fileName,
+    String? initialDirectory,
+    FileType type = FileType.any,
+    List<String>? allowedExtensions,
+    dynamic bytes,
+    bool lockParentWindow = false,
+  }) async => savePath;
 }
 
 Future<List<AppSettings>> pumpSettings(
@@ -173,9 +209,10 @@ void main() {
     testWidgets('点同一组标题收起', (tester) async {
       await pumpSettings(tester);
       await openGroup(tester, '错题本');
-      expect(find.text('默认视图'), findsOneWidget);
-      await openGroup(tester, '错题本');
+      expect(find.text('默认排序'), findsOneWidget);
       expect(find.text('默认视图'), findsNothing);
+      await openGroup(tester, '错题本');
+      expect(find.text('默认排序'), findsNothing);
     });
   });
 
@@ -266,12 +303,11 @@ void main() {
   });
 
   group('设置：错题本与启动', () {
-    testWidgets('默认视图/排序/每页数量切换', (tester) async {
+    testWidgets('P1-G1 死开关已下线：排序/每页数量切换正常', (tester) async {
       final applied = await pumpSettings(tester);
       await openGroup(tester, '错题本');
-      await tester.tap(find.text('紧凑列表'));
-      await tester.pumpAndSettle();
-      expect(applied.last.wrongbookView, 'compact');
+      expect(find.text('默认视图'), findsNothing);
+      expect(find.text('加入方式'), findsNothing);
       await tester.tap(find.text('时间旧 → 新'));
       await tester.pumpAndSettle();
       expect(applied.last.wrongbookSort, 'old');
@@ -348,11 +384,40 @@ void main() {
       expect(find.text('选择备份文件…'), findsOneWidget);
     });
 
-    // P1-H3（必须修批 F）：key 输入区下写明题图将发送至 BigModel 云端识别。
+    testWidgets('P1-H2：备份成功提示写明未加密且请勿外传', (tester) async {
+      final tmpDir = Directory.systemTemp.createTempSync('qm2-backup-snack-');
+      final outPath = '${tmpDir.path}${Platform.pathSeparator}out.qm2backup';
+      FilePicker.platform = _FakeSaveFilePicker(outPath);
+      addTearDown(() {
+        try {
+          tmpDir.deleteSync(recursive: true);
+        } catch (_) {}
+      });
+      await pumpSettings(tester);
+      await openGroup(tester, '数据');
+      await tester.ensureVisible(find.text('备份题库'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('备份题库'));
+      for (var i = 0; i < 5; i++) {
+        await tester.pump();
+        await tester.runAsync(() async {
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+        });
+      }
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(File(outPath).existsSync(), isTrue);
+      expect(find.textContaining('备份未加密，请勿外传'), findsOneWidget);
+    });
+
+    // P1-H3（必须修批 F）：key 输入区下写明题图与学科名翻译会发送到 BigModel 云端。
     testWidgets('BigModel key 输入区下有云端识别说明', (tester) async {
       await pumpSettings(tester);
       await openGroup(tester, '数据');
-      expect(find.text('图片将发送至 BigModel 云端识别'), findsOneWidget);
+      expect(
+        find.text('图片（OCR）与学科名（自动英文翻译）将发送至 BigModel 云端'),
+        findsOneWidget,
+      );
     });
 
     testWidgets('缓存预览：显示无缓存或真实预览，不抛错', (tester) async {

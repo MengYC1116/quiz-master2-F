@@ -6,18 +6,18 @@
 ## 项目是什么
 
 - **quiz-master2**：Windows 个人智能错题本，只给单个大学生自己用。
-- 技术栈：**Flutter 3.47.9 / Dart 3.13.7 + SQLite**，Windows 个人版已闭环；
-  Android 上线在即（门槛见独立评审 `docs/独立评审-20261201.md` §5 Top 5）。
-- 核心流程：收集 → 整理 → 复习 → 掌握。错题管理是主线，复习是 FSRS-6
-  三步（看题 → 作答 → 核对），软件不判定掌握，只排间隔、记对错、展示薄弱点。
-- 仓库：`MengYC1116/quiz-master2-F`，当前工作分支 **`copy-review`**
-  （本地 head `46ccac7`，远端 head `db2a0949`）。
+- 技术栈：**Flutter 3.47.9 / Dart 3.13.7 + SQLite**，Windows 个人版已闭环完成
+  **D-268 Windows 封版总批次**（3 P0 + 33 P1，详见 `docs/独立评审-antigravity-20261204.md`）；
+  Android 端按 **D-267** 暂缓（仅补齐 `android:allowBackup="false"` 安全基线）。
+- 核心流程：收集 → 整理 → 复习（FSRS-6 三步：看题 → 作答 → 核对）。软件不判定掌握，
+  只排间隔、记对错、展示薄弱点。
+- 当前工作分支：**`ui-replication`**（基线 `060cb7a0` + D-268 本批未提交修改）。
 
 ## 先读这三份文档（按顺序）
 
 1. **`docs/代码地图.md`**——代码地图：目录、数据流、九页地图、Dart 速成、常见任务手册。看不懂代码时先翻它。
-2. **`docs/decision-log.md`**——决策记录 D-00～D-266：所有已定事项（技术选型、数据库位置、演示数据等）。有疑问先查这里，不要凭感觉改。
-3. **`docs/ui-replication/R11-REPORT.md`**——R11 最终验收报告（有条件通过）：九页完成情况、视觉对照结果、未解决问题清单（§8）、Win11 待验证事项（§9）。
+2. **`docs/decision-log.md`**——决策记录 D-00～D-268：所有已定事项（技术选型、数据库位置、FSRS 与封版口径等）。有疑问先查这里，不要凭感觉改。
+3. **`docs/独立评审-antigravity-20261204.md`**——最新深度独立审核报告（P0/P1/P2/Android 全维度现状与边界清单）。
 
 ## 硬边界（绝不能碰，除非 Meng 明确说可以）
 
@@ -42,65 +42,32 @@ flutter build windows --release   # Win11 上必须构建成功
 
 界面改动还要在真机窗口里跑一遍、截图，和 HTML 原型对照；Linux 构建成功不替代 Win11 真机验收（字体、DPI、尺寸要在 Win11 上复核）。
 
-## 当前状态（2026-12-01）
+## 当前状态（2026-12-04）
 
-- R0–R11 UI 重构、§8 与 P0–P3 实施已完成并推送；分支 **`copy-review`**，
-  本地 head 为 `46ccac7`（以 `git log` 为准），远端 head 为 `db2a0949`
-  （快照推送不写本地历史）。
-- 其后已做 FSRS 迁移（schema v8）、PDF/Word 导出、批量操作栏、复习三步
-  简化等功能批；全量测试已跑到第 13 轮 **+3383 全绿**（2026-11-30）。
-  独立评审已做完（见 `docs/独立评审-20261201.md`）：Windows 个人版已真实
-  闭环、可交付；必须修批是文档批（本文件、README、代码地图、四方分工）
-  与 Android 上线门槛 Top 5。
+- 当前分支：**`ui-replication`**（已合入必须修批 3/3，并完成 **D-268 Windows 封版总批次**）；
+  `flutter analyze` 0 问题、全量测试 **`+3405 ~29 -0`**、`flutter build windows --release` 通过。
+  Android 端按 **D-267** 继续推迟（不计入 Windows 封版门槛）。
 - 在 Meng 明确批准之前，**不要 push**。也不要 commit、reset、checkout——
   只改文件，不动 git 历史。
-- **Batch 4 God 类拆分已完成，已随 Batch 5 一并推送**（Meng 2026-11-14
-  批准“马上拆就行”，后追加 `wrongbook_page.dart`；纯重构，不改行为、
-  不修 bug、不加功能；细节见 `docs/ui-replication/B4-SUMMARY.md`）：
-  - `lib/data/database.dart` 3191 行 → 541 行入口 + **15 个** `db_*.dart`
-    part 文件（`db_paths` / `db_schema` / `db_storage` / `db_codec` /
-    `db_questions` / `db_option_contents` / `db_catalog` / `db_collect` /
-    `db_orphans` / `db_settings` / `db_recently_viewed` / `db_ocr_jobs` /
-    `db_saved_searches` / `db_backup` / `db_fsrs`；同一库 `part` / `part of`，
-    对外接口零调整，找实现先看入口文件的 `part` 声明与转发行）；
-  - `lib/modules/collect/collect_page.dart` 3349 行 → 1316 行入口 +
-    `box_editor.dart`（修框编辑器）+ `collect_widgets.dart`；
-  - `lib/modules/wrongbook/wrongbook_page.dart` 3718 行 → 1141 行入口 +
-    5 个 `wrongbook_*.dart` part 文件（`wrongbook_shelf` /
-    `wrongbook_directory` / `wrongbook_list` / `wrongbook_cover` /
-    `wrongbook_widgets`）。
-  - 拆分后协调员最终统一验证：`flutter analyze` 0 问题、全量测试
-    **628/628 通过**（以上行数与测试数均为 Batch 4 结束时，2026-11-14）。
 - YOLO 第 1 层已接真模型（`lib/services/yolo_onnx_service.dart`，
   加载 `assets/models/question/yolo11s-question-v1.onnx`，
   `hasRealModel` 为真当且仅当模型成功加载；依赖 `onnxruntime ^1.4.1`，
-  D-23 已 pin）。模型文件约 38MB，由 Meng 自己放进工作树，
-  **不进仓库**（`git ls-files assets/models/` 里只有 README）。
-  第 2 层暂缓：`intraEnabled = false`，再接入点见该文件注释
-  （模型放回 `assets/models/intra/`、开关改 true、实现 `_detectIntra`）。
+  D-23 已 pin）。模型文件约 38MB（38,432,570 字节），由 Meng 自己放进工作树，
+  **不进仓库**（`assets/models/question/` 下已有受跟踪的 `README.md` 占位）。
+  第 2 层已按 B8-2 移除，仅留 `intraEnabled = false` 与 `_detectIntra` 占位重接入点。
 - Schema 是 **v8**：`AppDatabase.schemaVersion = 8`，`createTables` 建
   **20 张表**（17 张 + FSRS 3 张：`fsrs_cards` / `fsrs_events` /
-  `fsrs_migration_log`），链式迁移 2→8（`lib/data/drift/quiz_database.dart:86`
+  `fsrs_migration_log`；D-268 幂等补建 `idx_questions_subject_org_arch_created` 索引），
+  链式迁移 2→8（`lib/data/drift/quiz_database.dart:86`
   起的 `onUpgrade`；D-257 v6→v7、P5 v7→v8，两次迁移都保留数据）。
   只有 v1 老库仍走删掉重建（`deleteLegacyDatabaseIfPresent` 预检）。
   备份/恢复共用 `backupTables` 清单（19 张表在里面，20 张表里除
   `saved_searches` 外全在），备份是含文件的 zip。
-- 演示库是 **v2**（转换副本，9 道题，`user_version = 2`；v1 原件只留在
-  `~/workspace/demo-db-backup/quiz-master2.db` 作备份，别直接放到 live
-  位置——应用第一次打开 v1 库仍会删掉重建为空库）。跑测试、跑应用前先
-  备份演示库，完事恢复原状并核对无变化。测试本身已隔离，不碰真实库：
-  `AppDatabase.openForTest()` 开测试库（只建表不播种）、
-  `resetForTest()` 复位单例与测试目录重定向、
-  `testDataDirectory` 重定向数据目录与导入复制目标；
-  新测试按这个模式写（临时目录 + 测后 `resetForTest()`）。
-- 第三批后的关键行为（2026-11-14，细节见 `docs/代码地图.md` 第 3–4 节
-  与 `docs/ui-replication/B3-*.md`）：路径删除安全（`resolveDataPath`
-  默认拒绝对路径）、删除确认全项目统一模态 `AlertDialog`、
-  P1-2 多页 PDF 未框页保留在任务里（确认前弹框提示页数）。
-  二层模型已随第八批第 2 项移除（B8-2，2026-11-15，见
-  `docs/ui-replication/B8-2-LAYER2-REMOVAL.md`）：内框模式、题干/选项/
-  配图类型选择、二层切片与叠加层全部删除，只留 `intraEnabled` 开关 +
-  `_detectIntra` 占位与 `question_boxes` 表两处重接入点。
+- 本机 `%LOCALAPPDATA%\quiz-master2\quiz-master2.db` 实为 **v8 真实库**（40 道题，
+  备份在 `scratch/demo-db-backup/quiz-master2.db`，MD5 `049EEEBC05BBBD683E244002A60F3DA6`）。
+  跑测试本身已隔离（`test/flutter_test_config.dart` + `AppDatabase.openForTest()` +
+  `resetForTest()` + `testDataDirectory`）；`lib/data/` 已保持纯 Dart 边界（通过
+  `file_lifecycle_guard.dart` 静态回调钩子与 Flutter 解耦）。
 
 ## 工作方式
 
