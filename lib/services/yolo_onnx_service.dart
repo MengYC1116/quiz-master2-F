@@ -102,6 +102,7 @@ class YoloOnnxService {
   }
 
   /// 测试用：重置模型缺失提示的每会话一次标记。仅测试调用。
+  @visibleForTesting
   static void resetModelMissingHintForTest() {
     _modelMissingHintShown = false;
   }
@@ -290,6 +291,7 @@ class YoloOnnxService {
       try {
         questionBytes =
             (await rootBundle.load(questionModelAsset)).buffer.asUint8List();
+        _modelMissing = false;
       } catch (_) {
         _modelMissing = true;
         rethrow;
@@ -298,12 +300,16 @@ class YoloOnnxService {
         OrtEnv.instance.init();
         _envInitialized = true;
       }
-      _questionSession = OrtSession.fromBuffer(
-        questionBytes,
-        OrtSessionOptions(),
-      );
+      final sessionOptions = OrtSessionOptions();
+      try {
+        _questionSession = OrtSession.fromBuffer(
+          questionBytes,
+          sessionOptions,
+        );
+      } finally {
+        sessionOptions.release();
+      }
       _loadOk = true;
-      _modelMissing = false;
     } catch (_) {
       _loadOk = false;
       _questionSession = null;

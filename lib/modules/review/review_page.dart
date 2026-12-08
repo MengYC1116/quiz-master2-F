@@ -898,7 +898,7 @@ class _ListViewState extends ConsumerState<_ListView> {
                   ),
                   if (fsrsLabel != null)
                     Text(
-                      'FSRS：$fsrsLabel',
+                      fsrsLabel,
                       style: TextStyle(
                         fontSize: DesignTokens.captionFontSize,
                         color: palette.muted,
@@ -1582,17 +1582,6 @@ class _StepAnswer extends ConsumerWidget {
             onSecondary: () =>
                 ref.read(reviewProvider.notifier).skipCurrent(),
           ),
-          if (sq.selected == null)
-            Padding(
-              padding: EdgeInsets.only(top: 8 * scale),
-              child: Text(
-                '先点选一个选项，才能提交答案。',
-                style: TextStyle(
-                  fontSize: DesignTokens.captionFontSize,
-                  color: palette.muted,
-                ),
-              ),
-            ),
         ] else if (isTF) ...[
           _TrueFalseButtons(sq: sq),
           SizedBox(height: DesignTokens.reviewActsMarginTop * scale),
@@ -1606,17 +1595,6 @@ class _StepAnswer extends ConsumerWidget {
             onSecondary: () =>
                 ref.read(reviewProvider.notifier).skipCurrent(),
           ),
-          if (sq.selected == null)
-            Padding(
-              padding: EdgeInsets.only(top: 8 * scale),
-              child: Text(
-                '先点选“正确/错误”，才能提交答案。',
-                style: TextStyle(
-                  fontSize: DesignTokens.captionFontSize,
-                  color: palette.muted,
-                ),
-              ),
-            ),
         ] else if (isMulti && hasMultiLabels) ...[
           _OptionButtons(question: question, sq: sq, multi: true),
           SizedBox(height: DesignTokens.reviewActsMarginTop * scale),

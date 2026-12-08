@@ -1197,11 +1197,6 @@ class _StemEditorState extends State<StemEditor> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text(
-              '配图已删除，以下为整题原图',
-              style: TextStyle(fontSize: 12, color: Colors.grey),
-            ),
-            const SizedBox(height: 6),
             if (_sliceImageWidget() != null) _sliceImageWidget()!,
           ],
         ),

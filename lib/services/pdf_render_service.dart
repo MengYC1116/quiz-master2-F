@@ -79,8 +79,8 @@ class PdfrxEngine implements PdfEngine {
       throw const PdfEncryptedException();
     } on pdfrx.PdfException catch (e) {
       throw PdfCorruptException(_readableOpenError(e.message));
-    } catch (e) {
-      throw PdfCorruptException('打不开这个 PDF（$e）');
+    } catch (_) {
+      throw const PdfCorruptException('打不开这个 PDF');
     }
     return _PdfrxDocument(doc);
   }
@@ -116,10 +116,10 @@ class _PdfrxDocument implements PdfEngineDocument {
         fullWidth: width.toDouble(),
         fullHeight: height.toDouble(),
       );
-    } on pdfrx.PdfException catch (e) {
-      throw PdfCorruptException('第 $page 页渲染失败（${e.message}）');
-    } catch (e) {
-      throw PdfCorruptException('第 $page 页渲染失败（$e）');
+    } on pdfrx.PdfException {
+      throw PdfCorruptException('第 $page 页渲染失败');
+    } catch (_) {
+      throw PdfCorruptException('第 $page 页渲染失败');
     }
     if (image == null) {
       throw PdfCorruptException('第 $page 页渲染失败（没有返回图像）');
@@ -144,7 +144,7 @@ String _readableOpenError(String message) {
   if (lower.contains('not a pdf') || lower.contains('invalid')) {
     return '这不是一个有效的 PDF 文件';
   }
-  return '文件损坏：$message';
+  return '文件损坏，无法读取该 PDF';
 }
 
 /// BGRA 像素 → PNG 字节（dart:ui 只方便输出 PNG）。

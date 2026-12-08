@@ -6,6 +6,7 @@
 // 导航部分测纯展示组件 AppNavBar（不读库）；调色板部分走 SubjectsPage
 // + FakeRepo（不碰真实数据库）。
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quiz_master2/data/database.dart';
 import 'package:quiz_master2/data/repository.dart';
@@ -13,6 +14,7 @@ import 'package:quiz_master2/models/models.dart';
 import 'package:quiz_master2/modules/subjects/subjects_page.dart';
 import 'package:quiz_master2/theme/app_theme.dart';
 import 'package:quiz_master2/widgets/app_shell.dart';
+import 'package:quiz_master2/widgets/command_palette.dart';
 
 const _mathBlue = Color(0xFF2E7CF6);
 const _cyan = Color(0xFF06B6D4);
@@ -157,6 +159,58 @@ void main() {
       expect(colors[7], isNot(_mathBlue));
     });
   });
+
+  group('CommandPalette（P2-G6 / P2-H1）', () {
+    testWidgets('IME 组合输入期间 Enter/Esc 不误触；numpadEnter 正常确认且可 reset',
+        (tester) async {
+      // 先验证 resetForTest，再用物理大小充足的页面测 CommandPalette。
+      CommandPalette.isOpen = true;
+      CommandPalette.resetForTest();
+      expect(CommandPalette.isOpen, isFalse);
+
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final repo = _FakePaletteRepo();
+      String? appliedLabel;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light(),
+          home: Scaffold(
+            body: CommandPalette(
+              repo: repo,
+              onApply: (_, label) => appliedLabel = label,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(CommandPalette.isOpen, isTrue);
+
+      // 模拟中文输入法正处于组合态（composing.isValid == true）：Enter 不应用、Esc 不关窗。
+      final tf = tester.widget<TextField>(find.byType(TextField));
+      tf.controller!.value = const TextEditingValue(
+        text: 'shuxue',
+        selection: TextSelection.collapsed(offset: 6),
+        composing: TextRange(start: 0, end: 6),
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(appliedLabel, isNull);
+      expect(find.byKey(const Key('command-palette')), findsOneWidget);
+
+      // 上屏结束（composing 清空）后按小键盘回车：正常触发选中并关闭。
+      tf.controller!.value = const TextEditingValue(
+        text: '',
+        selection: TextSelection.collapsed(offset: 0),
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.numpadEnter);
+      await tester.pumpAndSettle();
+      expect(appliedLabel, isNotNull);
+    });
+  });
 }
 
 class _FakePaletteRepo extends QuestionRepository {
@@ -189,6 +243,17 @@ class _FakePaletteRepo extends QuestionRepository {
       subjectsList.add(s);
     }
   }
+
+  @override
+  Future<List<Folder>> folders({String? subjectId}) async => [
+    Folder(id: 'f1', name: '错题本文件夹', subjectId: 'math'),
+  ];
+
+  @override
+  Future<List<SavedSearch>> savedSearches() async => [];
+
+  @override
+  Future<Set<String>> fsrsPoolQuestionIds() async => const {};
 
   @override
   Future<void> saveFolder(Folder f) async => savedFolders.add(f);

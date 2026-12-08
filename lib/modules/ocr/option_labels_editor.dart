@@ -784,16 +784,6 @@ class _AnswerOptionEditorState extends State<AnswerOptionEditor> {
           ),
         ),
         SizedBox(height: 5 * scale),
-        if (_isMulti)
-          Text(
-            '点选多个字母，拼成多选答案（如 AB）。',
-            style: TextStyle(
-              fontSize: DesignTokens.captionFontSize,
-              color: palette.muted,
-              height: DesignTokens.bodyLineHeight,
-            ),
-          ),
-        SizedBox(height: 5 * scale),
         // Win11 反馈包 1：字母位改小尺寸横向 chip（Wrap，超宽换行；
         // chip 上带小 × 删除——QmChip 可删除双区形态，点片身点选、
         // 点 × 删除）。5 个（A–E）甚至更多位时自动换行，不挤出容器。

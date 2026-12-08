@@ -2381,7 +2381,11 @@ class WrongbookNotifier extends Notifier<WrongbookState> {
   Future<String> batchCancelReviewSelected() async {
     final qs = <Question>[];
     var missing = 0;
-    for (final id in state.selected.toList()) {
+    final effectiveIds = state.reviewEffectiveIds();
+    final targetIds = effectiveIds.isNotEmpty
+        ? effectiveIds
+        : state.selected.toList();
+    for (final id in targetIds) {
       final q = state.questionById(id);
       if (q == null) {
         missing++;
@@ -2390,6 +2394,7 @@ class WrongbookNotifier extends Notifier<WrongbookState> {
       }
     }
     final result = await _repo.cancelReviewBatch(qs);
+    clearReviewSelection();
     state = state.copyWith(selected: const {});
     await load();
     return cancelReviewResultMessage(

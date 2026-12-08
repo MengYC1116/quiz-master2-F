@@ -101,10 +101,10 @@ class HomePage extends ConsumerStatefulWidget {
   /// 点横幅“知道了”时调用：应用层清除库里的备份失败标志。
   final VoidCallback? onBackupErrorDismissed;
 
-  /// HTML 首页错误态横幅文案（原型 `viewHome` 的 `errBanner` 原文）。
+  /// 本地数据备份失败提示（通用备份失败文案，不误指单一原因）。
   static const String backupFailedMessage =
-      '本地数据备份失败：磁盘空间不足，新收集的题目已保存在本地库中，'
-      '请清理磁盘后在「设置」中重新备份。';
+      '本地数据备份失败，新收集的题目已保存在本地库中，'
+      '请检查写入权限或磁盘空间后在「设置」中重新备份。';
 
   @override
   ConsumerState<HomePage> createState() => _HomePageState();

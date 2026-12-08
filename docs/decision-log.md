@@ -2606,3 +2606,16 @@ unavailable），kill -9 后新进程可取锁——与实现依据一致。
   - 搜索高亮与 `CommandPalette` 适配深色主题 tokens；`Ctrl+K` 在 `PopupRoute` 打开时拦截；`HomeNotifier` 扩大 `DataChangeBus` 订阅至 6 类事件。
   - 性能与分层：新增 `idx_questions_subject_org_arch_created` 索引（`createTablesImpl` + `onBeforeOpen` 幂等补建，保持 `user_version = 8`）；轻量 SQL 聚合替代多处全表 `all()`；`ReportState` 与 `WrongbookState` 预索引与缓存；`CommandPalette._load()` 单遍 $O(Q)$ 扫描；`db_option_contents.dart` 标记已检查行避免重复冷启解析；7 个纯 Dart 领域文件迁入 `lib/services/` 并在原 `lib/modules/` 路径保留 `export` 垫片，消除 `services/state -> modules` 反向依赖。
 - **安装脚本**：`quiz-master2.iss` 改为 `PrivilegesRequired=lowest` 并补中文语言包；`.gitignore` 忽略 `Output/`、`win11-fail-log.txt`、`null/`。
+
+## D-269 — 灰色说明小字裁决、封面自定义色保留与 P2 收口批（2026-12-08）
+
+- **Meng 裁决（2026-12-08）**：① Win11 真机人工验证通过，推送 `ui-replication`；② 去掉界面中常驻的灰色说明小字（E 包 + `P2-G1` 清单）；③ 保留错题本学科自定义封面颜色（12 号书封优先按 `coverColor` 映射，学科管理页保留「错题本封面颜色」预览与 7 色选择）。
+- **灰色说明小字清理（`P2-G1` + E 包）**：
+  - 移除 `box_editor.dart` 顶栏静默说明文字并精简 `_foot` 动态状态尾缀（保留当前题数/框状态）；
+  - 移除 `option_labels_editor.dart` 多选“点选多个字母”小字、`question_detail_page.dart` 编辑态答案区说明及切换题型后“文字答案/选项答案已保留”灰色行、`collect_page.dart` 暂存区“先在上面选好学科”小字、`widgets.dart` 缩放弹窗操作提示、`review_page.dart` 提交前条件小字与 `stem_editor.dart` “配图已删除，以下为整题原图”灰字；报告页单位标注（`按作答次数计` / `按题数计`）保留为数据单位口径。
+- **轻体验与边界硬化 P2**：
+  - `P2-G3` / `P2-G5`：清理 `settings_page.dart` 过期注释；`review_page.dart` 去掉外露 `FSRS：` 前缀；`HomePage.backupFailedMessage` 改为通用失败提示；`wrongbook_list.dart` 空筛选且无选择时禁用「复习 ▾」，`batchCancelReviewSelected` 兼容 `reviewEffectiveIds()`；`export_confirm.dart` 文件名输入实时刷新「答案版：…」预览。
+  - `P2-G6`：Windows 原生标题改为 `quiz-master2`，`Win32Window` 处理 `WM_GETMINMAXINFO`（按 DPI 约束最小 `960×640`）；`CommandPalette` 增加 IME `composing.isValid` 守门、支持小键盘 `numpadEnter` 及方向键 `Scrollable.ensureVisible` 跟随。
+  - `P2-F1` / `P2-I1`：`atomic_file_writer.dart` 覆盖已存在目标走 `atomicReplaceFile`（并清理 `.bak`），去掉导出/导入/PDF 渲染向用户外露的原始 `$e`；`ImportService.storageUsageBreakdown()` 计入 `figures/` 目录；`validateExportFileName` 拦截控制字符与 Windows 保留设备名（`CON`/`PRN`/`AUX`/`NUL`/`COM1-9`/`LPT1-9`）。
+  - `P2-D2` / `P2-E1` / `P2-E2` / `P2-G2` / `P2-H1`：`GlmOcrClient` 按 `(as num?)?.toInt()` 兼容浮点 `total_tokens`（`requeueApiKeyInvalidIntoImpl` 沿用保留 `attemptCount` 以兼容 `b13_ocr_queue` P1-03 既有断言）；`YoloOnnxService` 读取模型成功即清 `_modelMissing`、`OrtSessionOptions` 放入 `try/finally` 释放；`collect_notifier.dart` 切片失败去掉 `$e` 外露；`collect_page.dart` 异步无 key 提示避免覆盖更新的操作报错且混拖不顶掉文件夹提示；补充 `PdfExportFont.debugResetCache()` 清理 `_cachedBytes` 与 `CommandPalette.resetForTest()`。
+- **按建议暂缓不动**：`P1-J7`（超大图全分辨率解码重架构）、`P2-A1`（8 页嵌套 `ProviderScope` 重构）及 `D-267` 延后的 Android 专项。

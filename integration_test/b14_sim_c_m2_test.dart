@@ -816,9 +816,10 @@ void main() {
         await tester.tap(find.text('删除配图'));
         await _pumpUntil(
           tester,
-          () => find.text('配图已删除，以下为整题原图').evaluate().isNotEmpty,
-          reason: '删除配图后未显示回退文案',
+          () => deleteRequested && find.byType(FigureImageView).evaluate().isEmpty,
+          reason: '删除配图后未切换到整题原图回退展示',
         );
+        expect(find.text('配图已删除，以下为整题原图'), findsNothing);
         expect(deleteRequested, isTrue);
         expect(deletedFigureId, isNotNull);
         // 库里图块已消失（即时落库，不等“保存修改”）；题目本身还在，

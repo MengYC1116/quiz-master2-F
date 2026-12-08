@@ -2131,17 +2131,8 @@ class _DetailViewState extends ConsumerState<_DetailView> {
   /// 查看态由按钮行「看答案／收起答案」控制显隐（[_answerArea] 包
   /// 绿底容器、[_answerVisible] 为 false 时不渲染本段）。
   Widget _buildAnswerSection(Question q) {
-    final palette = DesignTokens.of(Theme.of(context).brightness);
     if (_editing) {
-      // HTML：编辑态答案和解析在「题目信息」的编辑表单里改，这里只留提示。
-      return Text(
-        '正在编辑：答案和解析在下方「题目信息」里改，点「保存」后才生效。',
-        style: TextStyle(
-          fontSize: DesignTokens.bodySmallFontSize,
-          color: palette.muted,
-          height: DesignTokens.bodyLineHeight,
-        ),
-      );
+      return const SizedBox.shrink();
     }
     if (!_answerVisible) return const SizedBox.shrink();
     // 十四批 M3：答案与解析分别展示、分别标状态——待重新核对时显示
@@ -2584,35 +2575,6 @@ class _DetailViewState extends ConsumerState<_DetailView> {
                 ),
                 maxLines: 3,
                 onChanged: (_) => _markDirty(),
-              ),
-              full: true,
-            ),
-          ),
-        ],
-        if (isChoiceEditType &&
-            (_st.editQuestionType == 'choice_single' ||
-                _st.editQuestionType == 'true_false') &&
-            (q.answer ?? '').trim().isNotEmpty) ...[
-          SizedBox(height: 14 * scale),
-          _fieldCell(
-            _Field(
-              '答案（已保留）',
-              _valueText(
-                '文字答案“${q.answer!.trim()}”已保留：当前题型答案以字母按钮为准，改回其他题型可继续用。',
-              ),
-              full: true,
-            ),
-          ),
-        ],
-        if (!isChoiceEditType &&
-            _st.editCorrectOption != null &&
-            _st.editCorrectOption!.isNotEmpty) ...[
-          SizedBox(height: 14 * scale),
-          _fieldCell(
-            _Field(
-              '答案（已保留）',
-              _valueText(
-                '题型已改：之前选定的正确答案（${_st.editCorrectOption}）已保留在本次编辑中，改回单选/判断可恢复；保存后按新题型处理。',
               ),
               full: true,
             ),

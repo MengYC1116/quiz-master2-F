@@ -60,5 +60,6 @@ class PdfExportFont {
   @visibleForTesting
   static void debugResetCache() {
     _cached = null;
+    _cachedBytes = null;
   }
 }

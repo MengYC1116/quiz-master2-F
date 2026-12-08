@@ -284,5 +284,25 @@ void main() {
       final q2 = repo.questions.firstWhere((q) => q.id == 'q2');
       expect(q2.folderIds, isNot(contains('f2')));
     });
+
+    testWidgets('P2-G5：空列表禁用复习菜单；仅复习选定后可取消加入复习', (tester) async {
+      final repo = threeSubjectRepo();
+      await pumpWrongbook(tester, repo: repo);
+      await openMathList(tester);
+      await tester.enterText(find.byType(TextField).first, '绝对匹配不到的词');
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('批量操作'));
+      await tester.pumpAndSettle();
+      expect(batchBtn(tester, '复习').onPressed, isNull);
+
+      // 清空搜索回到数学 4 道，只用“勾选当前页（仅复习）”后取消加入复习可用并生效。
+      await tester.enterText(find.byType(TextField).first, '');
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pumpAndSettle();
+      await tapBatchMenuItem(tester, 'batch-select-menu', '勾选当前页（仅复习）');
+      await openBatchMenu(tester, 'batch-review-menu');
+      expect(batchMenuItem(tester, '取消加入复习').onPressed, isNotNull);
+    });
   });
 }

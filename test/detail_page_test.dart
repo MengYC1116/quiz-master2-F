@@ -668,14 +668,15 @@ void main() {
       expect(find.text('正在编辑：改动点「保存」后才生效。'), findsOneWidget);
     });
 
-    testWidgets('编辑态答案解析段只留提示，不直接改答案', (tester) async {
+    testWidgets('编辑态答案解析段隐藏提示并隐藏看答案按钮', (tester) async {
       await pumpDetail(tester);
       await tapText(tester, '编辑');
       expect(
         find.text('正在编辑：答案和解析在下方「题目信息」里改，点「保存」后才生效。'),
-        findsOneWidget,
+        findsNothing,
       );
       expect(find.text('看答案'), findsNothing);
+      expect(find.text('正在编辑：改动点「保存」后才生效。'), findsOneWidget);
     });
   });
 
@@ -1611,9 +1612,9 @@ void main() {
       await pumpDetail(tester, repo: repo);
       await tapText(tester, '重新框选');
       expect(find.textContaining('修框 ·'), findsOneWidget);
-      // 右键画框与相关提示在重框下隐藏：工具条与底部提示不再写右键画框。
+      // 右键画框与相关说明小字已移除；下面直接验证右键/触摸都画不出新框。
       expect(find.textContaining('右键拖出新框'), findsNothing);
-      expect(find.textContaining('不能再画新框'), findsWidgets);
+      expect(find.textContaining('右键拖动'), findsNothing);
       // 页内几何：用目标框矩形反推页原点与页尺寸。
       final box = find.byKey(const Key('editor-box-q1-box'));
       await tester.ensureVisible(box);
@@ -1785,12 +1786,8 @@ void main() {
       await tester.tap(find.byKey(const Key('editor-box-q1-box')));
       await tester.pumpAndSettle();
       await tapText(tester, '删除选中框');
-      // 空框横幅 + 底部提示都含“没框到题”；工具条改指右键画框。
+      // 空框横幅 + 底部状态都含“没框到题”。
       expect(find.textContaining('没框到题'), findsWidgets);
-      expect(
-        find.textContaining('还没有框，用鼠标右键在图上拖出一个框'),
-        findsOneWidget,
-      );
       await rightDragOnPage(tester, 0.2, 0.2, 0.5, 0.45);
       expect(find.textContaining('没框到题'), findsNothing);
       expect(find.textContaining('本页 1 道题'), findsOneWidget);
@@ -2192,7 +2189,8 @@ void main() {
         tester.widget<QmChip>(find.widgetWithText(QmChip, 'B')).selected,
         isTrue,
       );
-      expect(find.textContaining('文字答案“旧文字答案”已保留'), findsOneWidget);
+      // 旧文字答案保留在库里（P2-G1/E 包：灰色小字提示已删，保留本身不变）。
+      expect(find.textContaining('文字答案“旧文字答案”已保留'), findsNothing);
     });
 
     testWidgets('编辑态填空题：只留文字答案框，无字母按钮', (tester) async {
@@ -2231,7 +2229,8 @@ void main() {
       await pumpDetail(tester, repo: repo);
       await tapText(tester, '编辑');
       await pickEditType(tester, '单项选择', '填空题');
-      expect(find.textContaining('之前选定的正确答案（B）'), findsOneWidget);
+      // 旧选中字母保留在本次编辑态（P2-G1：已删灰色说明小字，保留本身不变）。
+      expect(find.textContaining('之前选定的正确答案（B）'), findsNothing);
       expect(editAnswerField(), findsOneWidget);
       await pickEditType(tester, '填空题', '单项选择');
       expect(

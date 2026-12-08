@@ -130,7 +130,7 @@ class ImportService {
   storageUsageBreakdown() async {
     var importsBytes = 0;
     var slicesBytes = 0;
-    for (final rel in ['imports', 'slices']) {
+    for (final rel in ['imports', 'slices', 'figures']) {
       final abs = AppDatabase.resolveDataPath(rel);
       if (abs == null) continue;
       final dir = Directory(abs);
@@ -146,7 +146,7 @@ class ImportService {
       if (rel == 'imports') {
         importsBytes = total;
       } else {
-        slicesBytes = total;
+        slicesBytes += total;
       }
     }
     return (importsBytes: importsBytes, slicesBytes: slicesBytes);
@@ -436,7 +436,7 @@ class ImportService {
           await FileLifecycleGuard.instance.deleteDirectory(
             Directory(dirAbs),
           );
-          task = _failed(task, '导入失败：文件复制不进去（$e）');
+          task = _failed(task, '导入失败：文件复制不进去');
           // SR2-1(a)：失败行的 upsert 也包 try，写不进只返回内存任务。
           try {
             await _db.upsertCollectTask(task);
@@ -482,7 +482,7 @@ class ImportService {
           final failedTask = await _failAndClean(
             persistedTask,
             dirAbs,
-            '导入失败：原图已存进来了，但写不进任务列表（$e）',
+            '导入失败：原图已存进来了，但写不进任务列表',
           );
           tasks[tasks.length - 1] = failedTask;
           continue;
@@ -498,8 +498,8 @@ class ImportService {
           CollectTask done;
           try {
             done = await _importPdf(task, targetAbs, dirAbs, safeOnProgress);
-          } catch (e) {
-            done = await _failAndClean(task, dirAbs, '导入失败：这个 PDF 没导进去（$e）');
+          } catch (_) {
+            done = await _failAndClean(task, dirAbs, '导入失败：这个 PDF 没导进去');
           }
           try {
             await _db.upsertCollectTask(done);
@@ -522,7 +522,7 @@ class ImportService {
         // upsert 刚抛错），保留原原因，不用笼统文案覆盖。
         final failed = task.status == CollectStatus.failed
             ? task
-            : _failed(task, '导入失败：这个文件没导进去（$e）');
+            : _failed(task, '导入失败：这个文件没导进去');
         CollectTask result;
         if (cleanupDir != null) {
           result = await _failAndClean(
@@ -564,10 +564,10 @@ class ImportService {
       return _failAndClean(task, dirAbs, '这个 PDF 带密码，解开密码再导');
     } on PdfCorruptException catch (e) {
       return _failAndClean(task, dirAbs, '文件损坏：${e.reason}');
-    } catch (e) {
+    } catch (_) {
       // 兜底（磁盘满等 FileSystemException）：不让异常逃出 enqueue，
       // 任务进 failed 并清掉半写派生文件（原图保留），不卡在导入中。
-      return _failAndClean(task, dirAbs, '导入失败：这个 PDF 没导进去（$e）');
+      return _failAndClean(task, dirAbs, '导入失败：这个 PDF 没导进去');
     }
     if (total == 0) {
       return _failAndClean(task, dirAbs, '文件损坏：这个 PDF 没有页面');
@@ -612,10 +612,10 @@ class ImportService {
       return _failAndClean(task, dirAbs, '这个 PDF 带密码，解开密码再导');
     } on PdfCorruptException catch (e) {
       return _failAndClean(task, dirAbs, '文件损坏：${e.reason}');
-    } catch (e) {
+    } catch (_) {
       // 兜底（渲染中途磁盘满等）：同上，失败任务 + 清半写派生文件
       //（原图保留），不让任务卡在导入中。
-      return _failAndClean(task, dirAbs, '导入失败：渲染这份 PDF 时出了问题（$e）');
+      return _failAndClean(task, dirAbs, '导入失败：渲染这份 PDF 时出了问题');
     }
     final done = CollectTask(
       id: task.id,
@@ -638,8 +638,8 @@ class ImportService {
     // SR2-2：_failAndClean 内部已有兜底，不再抛错，这里不再套 try。
     try {
       await _db.upsertCollectTask(done);
-    } catch (e) {
-      return _failAndClean(done, dirAbs, '导入失败：这个 PDF 渲完了，但写不进任务列表（$e）');
+    } catch (_) {
+      return _failAndClean(done, dirAbs, '导入失败：这个 PDF 渲完了，但写不进任务列表');
     }
     try {
       onProgress?.call(task.id, 100);
@@ -756,11 +756,11 @@ class ImportService {
     // 其自身写库再失败时只返回内存里的 failed 任务，绝不逃出 enqueue。
     try {
       await _db.upsertCollectTask(done);
-    } catch (e) {
+    } catch (_) {
       return _failAndClean(
         done,
         dirAbs,
-        '导入失败：这张图片导进来了，但写不进任务列表（$e）',
+        '导入失败：这张图片导进来了，但写不进任务列表',
       );
     }
     try {
@@ -974,11 +974,11 @@ class ImportService {
     );
     try {
       await _db.upsertCollectTask(resetTask);
-    } catch (e) {
+    } catch (_) {
       return _failAndClean(
         task,
         dirAbs!,
-        '导入失败：重试开始写不进任务列表（$e）',
+        '导入失败：重试开始写不进任务列表',
       );
     }
     // 防御性清 stale 派生文件（上次失败残留的 pages/ 与归一化副本），
@@ -996,11 +996,11 @@ class ImportService {
               dirAbs,
               safeOnProgress,
             );
-    } catch (e) {
+    } catch (_) {
       done = await _failAndClean(
         resetTask,
         dirAbs,
-        '导入失败：重试时出了问题（$e）',
+        '导入失败：重试时出了问题',
       );
     }
     return done;

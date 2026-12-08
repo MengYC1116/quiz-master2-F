@@ -1262,22 +1262,7 @@ class _BoxEditorDialogState extends State<_BoxEditorDialog> {
     final hasSelection = _selectedId != null;
     return Row(
       children: [
-        Expanded(
-          child: Text(
-            // FR-04(a)：重框模式禁画新框，工具条不再写“右键拖出新框”。
-            // P6(b)：重框空框时指引右键画框；非空文案一字不动。
-            widget.mode == BoxEditorMode.rework
-                ? _boxes.isEmpty
-                    ? '重框模式：还没有框，用鼠标右键在图上拖出一个框；画出框后只能拖动 / 缩放，不能再画新框；左键拖动平移图片'
-                    : '重框模式：只能拖动 / 缩放这道题的框，不能再画新框；左键拖动平移图片'
-                : '新增框：右键在图片内空白处拖出框，超出图片的部分会自动收回图内，松开即生成题级框；左键拖动平移图片',
-            style: TextStyle(
-              fontSize: DesignTokens.bodySmallFontSize,
-              color: palette.ink2,
-              height: 1.4,
-            ),
-          ),
-        ),
+        const Spacer(),
         SizedBox(width: 8 * scale),
         QmButton(
           label: '删除选中框',
@@ -1711,22 +1696,13 @@ class _BoxEditorDialogState extends State<_BoxEditorDialog> {
     bool confirmEnabled,
     String confirmLabel,
   ) {
-    final isRework = widget.mode == BoxEditorMode.rework;
     final hint = _pendingBox != null
-        ? '正在画框：松开鼠标生成题级框'
+        ? '正在画框'
         : _selectedId != null
-        // FR-04(a)：重框模式底部提示不再写“右键拖动可再画新框”。
-        ? isRework
-              ? '当前选中：题级框 ${_boxes.indexWhere((b) => b.id == _selectedId) + 1} · 只能拖动 / 缩放，不能再画新框'
-              : '当前选中：题级框 ${_boxes.indexWhere((b) => b.id == _selectedId) + 1} · 右键拖动可直接再画一个新框'
+        ? '当前选中：题级框 ${_boxes.indexWhere((b) => b.id == _selectedId) + 1}'
         : _boxes.isEmpty
-        ? isRework
-              // P6(b)：与空框横幅同款措辞；非空分支一字不动。
-              ? '没框到题，请用鼠标右键在图上拖出一个框，松开就能继续，或取消放弃本次修改'
-              : '没框到题，请用鼠标右键在图上拖出一个框，松开鼠标就能继续'
-        : isRework
-        ? '本页已框 ${_boxes.length} 道题 · 点框可选中拖动 / 缩放 · 不能再画新框'
-        : '本页已框 ${_boxes.length} 道题 · 点框可选中拖动 / 缩放 · 右键拖动可再画新框';
+        ? '没框到题'
+        : '本页已框 ${_boxes.length} 道题';
     return Row(
       children: [
         Expanded(

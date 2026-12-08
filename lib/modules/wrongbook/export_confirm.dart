@@ -505,6 +505,7 @@ class _ExportConfirmDialogState extends State<ExportConfirmDialog> {
         TextField(
           key: const Key('export-file-name'),
           controller: _fileNameCtrl,
+          onChanged: (_) => setState(() => _formError = null),
           decoration: const InputDecoration(
             labelText: '文件名',
             border: OutlineInputBorder(),

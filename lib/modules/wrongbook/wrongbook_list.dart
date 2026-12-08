@@ -1728,7 +1728,7 @@ extension _WrongbookListBuild on _WrongbookViewState {
           _batchMenu(
             key: const Key('batch-review-menu'),
             label: '复习',
-            enabled: true,
+            enabled: hasReviewSelection || all.isNotEmpty || hasSelection,
             menuStyle: menuStyle,
             children: [
               _batchMenuItem(
@@ -1751,8 +1751,9 @@ extension _WrongbookListBuild on _WrongbookViewState {
               _batchMenuItem(
                 label: '取消加入复习',
                 style: itemStyle,
-                onPressed:
-                    hasSelection ? _batchCancelReviewSelected : null,
+                onPressed: (hasReviewSelection || hasSelection)
+                    ? _batchCancelReviewSelected
+                    : null,
               ),
             ],
           ),

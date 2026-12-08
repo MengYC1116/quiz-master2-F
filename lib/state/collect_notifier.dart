@@ -1256,7 +1256,7 @@ class CollectNotifier extends Notifier<CollectState> {
         guard.unregisterPending(rel);
       }
       await load();
-      return ConfirmSplitOutcome.sliceFailed('拆题失败：切片写不进去（$e），请重试');
+      return ConfirmSplitOutcome.sliceFailed('拆题失败：切片写不进去，请重试');
     }
     // 四步同事务：建题 + 回填 question_id + 建拆分任务 + 删原任务。
     // SR-P1-2：有未框页时，保留任务的重建也在同一事务里——保留任务

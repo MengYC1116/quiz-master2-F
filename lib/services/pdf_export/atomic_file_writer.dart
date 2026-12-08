@@ -17,6 +17,7 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import '../../data/journal_ffi.dart';
 import 'pdf_page_counter.dart';
 
 /// 原子写入失败（整单失败，调用方按此文案向用户明确报错）。
@@ -130,10 +131,9 @@ Future<File> writePdfAtomically({
     // 4. 写临时文件并完整关闭。
     try {
       await writer(tempFile, bytes);
-    } on FileSystemException catch (e) {
+    } on FileSystemException {
       throw AtomicWriteException(
-        '写入临时文件失败（${e.message}），本次导出已中止，'
-        '未生成半截 PDF。',
+        '写入临时文件失败，本次导出已中止，未生成半截 PDF。',
       );
     }
     // 5. 验证临时文件（存在、大小 > 0、PDF 可打开、页数与预期一致）。
@@ -144,13 +144,34 @@ Future<File> writePdfAtomically({
         '本次导出已中止，未生成半截 PDF。',
       );
     }
-    // 6. 原子移动到正式文件名（验证已通过；覆盖情形下此时才动旧文件）。
+    // 6. 原子移动到正式文件名（验证已通过；覆盖已存在目标时走 atomicReplaceFile）。
+    String? backupPath;
     try {
-      await tempFile.rename(finalTarget.path);
-    } on FileSystemException catch (e) {
-      throw AtomicWriteException(
-        '保存文件失败（${e.message}），原有文件未被破坏。',
-      );
+      if (finalTarget.existsSync()) {
+        backupPath =
+            '${finalTarget.path}.bak-${DateTime.now().millisecondsSinceEpoch}';
+        final code = await atomicReplaceFile(
+          target: finalTarget.path,
+          replacement: tempFile.path,
+          backup: backupPath,
+        );
+        if (code != 0) {
+          throw AtomicWriteException('保存文件失败，原有文件未被破坏。');
+        }
+      } else {
+        await tempFile.rename(finalTarget.path);
+      }
+    } on AtomicWriteException {
+      rethrow;
+    } on FileSystemException {
+      throw AtomicWriteException('保存文件失败，原有文件未被破坏。');
+    } finally {
+      if (backupPath != null) {
+        try {
+          final bak = File(backupPath);
+          if (bak.existsSync()) await bak.delete();
+        } catch (_) {}
+      }
     }
     return finalTarget;
   } finally {

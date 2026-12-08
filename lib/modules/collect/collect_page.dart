@@ -140,12 +140,16 @@ class _CollectViewState extends ConsumerState<_CollectView> {
   /// 与“无 key”同按无 key 提示（测试环境亦然）。
   Future<void> _hintNoOcrKeyOnce() async {
     if (_noOcrKeyHintShown || !mounted) return;
+    final seqAtStart = _snackSeq;
     final hasKey = await ref.read(repositoryProvider).hasOcrApiKey();
     if (!mounted || hasKey || _noOcrKeyHintShown) return;
     _noOcrKeyHintShown = true;
+    // P2-G2：异步等待期间若已有更高优先级的即时操作提示发出，不再反向顶掉它。
+    if (seqAtStart != _snackSeq) return;
     _snack('当前无 OCR key，题目将无识别文字，可在设置页填写 BigModel API Key');
   }
 
+  int _snackSeq = 0;
   bool _picking = false;
   bool _noSubjectWarning = false;
   bool _hideErrorBanner = false;
@@ -154,13 +158,18 @@ class _CollectViewState extends ConsumerState<_CollectView> {
   // B11-1：有文件正悬在拖放区上（只改落点文案与边框，不改布局）。
   bool _dragOver = false;
 
-  void _snack(String message) {
+  void _snack(String message, {bool replaceCurrent = true}) {
     if (!mounted) return;
+    _snackSeq++;
     // 先清掉在显的提示条再弹新的：ScaffoldMessenger 会把新条排队，
     // 否则进页时的无 key 轻提示（P1-B1）会挡住随后 4 秒内的失败/成功
     // 提示（如 SR-P2-22 的“拆题失败：切片写不进去”），用户看不到。
+    // 混合拖入“文件夹 + 文件”（P2-G2）时由调用方传 replaceCurrent: false，
+    // 避免瞬时顶掉文件夹提示。
     final messenger = ScaffoldMessenger.of(context);
-    messenger.clearSnackBars();
+    if (replaceCurrent) {
+      messenger.clearSnackBars();
+    }
     messenger.showSnackBar(SnackBar(content: Text(message)));
   }
 
@@ -211,7 +220,7 @@ class _CollectViewState extends ConsumerState<_CollectView> {
       _noSubjectWarning = false;
     });
     try {
-      await _handleIncomingPaths(paths);
+      await _handleIncomingPaths(paths, hadPreSnack: skippedDirs > 0);
     } finally {
       if (mounted) setState(() => _picking = false);
     }
@@ -219,11 +228,14 @@ class _CollectViewState extends ConsumerState<_CollectView> {
 
   /// B11-1 + B11-2：文件选择与拖放的统一入口（业务在 Notifier，
   /// 导入前提示经 `onNotice` 在导入开始前就弹出）。
-  Future<void> _handleIncomingPaths(List<String> paths) async {
+  Future<void> _handleIncomingPaths(
+    List<String> paths, {
+    bool hadPreSnack = false,
+  }) async {
     await _notifier.handleIncomingPaths(
       paths,
       pdfRenderService: widget.pdfRenderService,
-      onNotice: _snack,
+      onNotice: (msg) => _snack(msg, replaceCurrent: !hadPreSnack),
     );
   }
 
@@ -821,15 +833,6 @@ class _CollectViewState extends ConsumerState<_CollectView> {
           SizedBox(height: 4 * scale),
           Text(
             staged.map((p) => File(p).uri.pathSegments.last).join('、'),
-            style: TextStyle(
-              fontSize: DesignTokens.bodySmallFontSize,
-              color: palette.muted,
-              height: 1.4,
-            ),
-          ),
-          SizedBox(height: 4 * scale),
-          Text(
-            '先在上面选好学科，再点「开始导入」。',
             style: TextStyle(
               fontSize: DesignTokens.bodySmallFontSize,
               color: palette.muted,

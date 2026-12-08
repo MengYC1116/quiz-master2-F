@@ -38,6 +38,12 @@ class CommandPalette extends StatefulWidget {
   /// 面板打开时为 true（State 的 initState/dispose 维护）。
   static bool isOpen = false;
 
+  /// 测试用：清除异常中断留下的打开状态标记。
+  @visibleForTesting
+  static void resetForTest() {
+    isOpen = false;
+  }
+
   final QuestionRepository repo;
 
   /// 选中一条后的回调（条件 + 显示名，如「洛必达法则」/「概念不清 · 未解决」）。
@@ -86,6 +92,7 @@ class _PaletteItem {
 
 class _CommandPaletteState extends State<CommandPalette> {
   final _queryCtrl = TextEditingController();
+  final Map<int, GlobalKey> _itemKeys = <int, GlobalKey>{};
   bool _loading = true;
   List<_PaletteGroup> _groups = const [];
   String _query = '';
@@ -132,6 +139,8 @@ class _CommandPaletteState extends State<CommandPalette> {
   /// 可打印字符返回 false，放行给输入框。
   bool _handleKey(KeyEvent event) {
     if (event is! KeyDownEvent) return false;
+    // P2-G6：中文输入法正在组合输入时放行，不拦截选词/上屏回车或 Esc。
+    if (_queryCtrl.value.composing.isValid) return false;
     if (event.logicalKey == LogicalKeyboardKey.escape) {
       Navigator.of(context).maybePop();
       return true;
@@ -139,26 +148,44 @@ class _CommandPaletteState extends State<CommandPalette> {
     if (event.logicalKey == LogicalKeyboardKey.arrowDown) {
       final n = _visible.length;
       if (n > 0) {
+        final next = (_selected + 1).clamp(0, n - 1);
         setState(() {
-          _selected = (_selected + 1).clamp(0, n - 1);
+          _selected = next;
         });
+        _scrollSelectedIntoView(next);
       }
       return true;
     }
     if (event.logicalKey == LogicalKeyboardKey.arrowUp) {
       final n = _visible.length;
       if (n > 0) {
+        final next = (_selected - 1).clamp(0, n - 1);
         setState(() {
-          _selected = (_selected - 1).clamp(0, n - 1);
+          _selected = next;
         });
+        _scrollSelectedIntoView(next);
       }
       return true;
     }
-    if (event.logicalKey == LogicalKeyboardKey.enter) {
+    if (event.logicalKey == LogicalKeyboardKey.enter ||
+        event.logicalKey == LogicalKeyboardKey.numpadEnter) {
       _applySelected();
       return true;
     }
     return false;
+  }
+
+  void _scrollSelectedIntoView(int index) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final itemContext = _itemKeys[index]?.currentContext;
+      if (itemContext == null) return;
+      Scrollable.ensureVisible(
+        itemContext,
+        alignment: 0.5,
+        duration: const Duration(milliseconds: 90),
+      );
+    });
   }
 
   Future<void> _load() async {
@@ -489,6 +516,7 @@ class _CommandPaletteState extends State<CommandPalette> {
                                 final idx = flatIndex;
                                 final isSelected = idx == selected;
                                 return MouseRegion(
+                                  key: _itemKeys.putIfAbsent(idx, GlobalKey.new),
                                   onEnter: (_) {
                                     if (_selected != idx) {
                                       setState(() => _selected = idx);

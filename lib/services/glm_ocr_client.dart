@@ -608,7 +608,7 @@ class GlmOcrClient implements OcrRecognizer {
       final layout = payload['layout_details'];
       final usage = payload['usage'];
       final totalTokens = usage is Map<String, Object?>
-          ? usage['total_tokens'] as int?
+          ? (usage['total_tokens'] as num?)?.toInt()
           : null;
       return GlmOcrResult(
         markdown: markdown,

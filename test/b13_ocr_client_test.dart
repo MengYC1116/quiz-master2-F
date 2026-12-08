@@ -375,6 +375,30 @@ void main() {
         );
       }
     });
+
+    test('P2-D2：usage.total_tokens 为浮点（123.0）时按 num 转 int 不抛 TypeError', () async {
+      final tmp = await Directory.systemTemp.createTemp('ocr-float-token-');
+      addTearDown(() async {
+        if (tmp.existsSync()) await tmp.delete(recursive: true);
+      });
+      final imgFile = File('${tmp.path}/ok.png');
+      await imgFile.writeAsBytes(_redPng());
+      final client = clientWith(
+        sender: (_, _, _) async => GlmOcrHttpResponse(
+          statusCode: 200,
+          headers: const {},
+          body: jsonEncode({
+            'md_results': '1. 题目',
+            'layout_details': [
+              {'bbox_2d': [0, 0, 100, 50], 'label': 'text', 'content': '1. 题目', 'index': 0},
+            ],
+            'usage': {'total_tokens': 123.0},
+          }),
+        ),
+      );
+      final res = await client.recognize(imgFile);
+      expect(res.totalTokens, 123);
+    });
   });
 }
 

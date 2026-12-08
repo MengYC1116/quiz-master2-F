@@ -885,13 +885,7 @@ class _ZoomDialogState extends State<_ZoomDialog> {
                     ),
                   ),
                   SizedBox(width: 12 * scale),
-                  Expanded(
-                    child: Text(
-                      '滚轮放大 / 缩小 · 按住拖动看图 · 点一下图、点关闭或按 Esc 回到${widget.returnLabel}',
-                      style: const TextStyle(fontSize: 12.5),
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
+                  const Spacer(),
                   QmButton(
                     label: '＋',
                     variant: QmButtonVariant.plain,

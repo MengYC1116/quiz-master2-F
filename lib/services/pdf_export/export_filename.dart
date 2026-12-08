@@ -57,6 +57,9 @@ String? validateExportFileName(String fileName, {ExportFormat? format}) {
     fileName.length - extension.length,
   );
   if (stem.trim().isEmpty) return '文件名不能为空';
+  if (RegExp(r'[\x00-\x1F\x7F]').hasMatch(fileName)) {
+    return '文件名不能包含控制字符';
+  }
   if (RegExp(r'[\\/:*?"<>|]').hasMatch(fileName)) {
     return '文件名不能包含 \\ / : * ? " < > |';
   }
@@ -64,11 +67,40 @@ String? validateExportFileName(String fileName, {ExportFormat? format}) {
     return '文件名不能以 . 或空格结尾';
   }
   if (stem == '.' || stem == '..') return '文件名无效';
+  final baseBeforeDot = stem.split('.').first.trim().toUpperCase();
+  if (_windowsReservedDeviceNames.contains(baseBeforeDot)) {
+    return '文件名不能使用系统保留名称 $baseBeforeDot';
+  }
   if (stem.runes.length > kMaxExportFileNameStemLength) {
     return '文件名过长（已超过 $kMaxExportFileNameStemLength 字）';
   }
   return null;
 }
+
+const Set<String> _windowsReservedDeviceNames = <String>{
+  'CON',
+  'PRN',
+  'AUX',
+  'NUL',
+  'COM1',
+  'COM2',
+  'COM3',
+  'COM4',
+  'COM5',
+  'COM6',
+  'COM7',
+  'COM8',
+  'COM9',
+  'LPT1',
+  'LPT2',
+  'LPT3',
+  'LPT4',
+  'LPT5',
+  'LPT6',
+  'LPT7',
+  'LPT8',
+  'LPT9',
+};
 
 /// 生成默认导出文件名（含扩展名；默认 `.pdf`）。
 ///

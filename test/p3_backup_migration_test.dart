@@ -819,13 +819,14 @@ void main() {
       });
     });
 
-    test('分项统计：imports 与 slices 各算各的', () async {
+    test('分项统计：imports 与 slices/figures 各算各的', () async {
       await writeDataFile(tmp, 'imports/task-1/original.jpg', [1, 2, 3]);
       await writeDataFile(tmp, 'slices/q1.png', [4, 5]);
+      await writeDataFile(tmp, 'figures/fig-1.png', [6, 7, 8, 9]);
       final usage = await ImportService.storageUsageBreakdown();
       expect(usage.importsBytes, 3);
-      expect(usage.slicesBytes, 2);
-      expect(await ImportService.storageUsageBytes(), 5);
+      expect(usage.slicesBytes, 6);
+      expect(await ImportService.storageUsageBytes(), 9);
     });
 
     test('上限提示：超 2GB 才提示，不超返回 null', () {

@@ -138,6 +138,14 @@ void main() {
         validateExportFileName('${'长' * 101}.pdf'),
         isNotNull,
       );
+      expect(validateExportFileName('CON.pdf'), isNotNull);
+      expect(validateExportFileName('con.pdf'), isNotNull);
+      expect(
+        validateExportFileName('PRN.docx', format: ExportFormat.word),
+        isNotNull,
+      );
+      expect(validateExportFileName('LPT1.extra.pdf'), isNotNull);
+      expect(validateExportFileName('a\x01.pdf'), isNotNull);
     });
   });
 
@@ -412,6 +420,29 @@ void main() {
         openFile: (_) async => false,
       );
       expect(await failingService.openPdf(target.path), isFalse);
+    });
+
+    test('Windows：另存为覆盖已存在目标走原子替换，无残留 tmp/bak', () async {
+      final target = File('${tempRoot.path}/existing.pdf');
+      await target.writeAsBytes(Uint8List.fromList('old-pdf'.codeUnits));
+      final service = PdfDeliveryService(
+        platformOverride: PdfDeliveryPlatform.windows,
+        pickSavePath: ({required dialogTitle, required fileName}) async =>
+            target.path,
+      );
+      final result = await service.deliver(
+        pdfBytes: pdfBytes,
+        fileName: 'existing.pdf',
+        version: ExportVersion.practice,
+        expectedPages: pdfPages,
+      );
+      expect(result.status, FileDeliveryStatus.delivered);
+      expect(await target.readAsBytes(), pdfBytes);
+      final leftovers = tempRoot
+          .listSync()
+          .where((e) => e.path.contains('.tmp-') || e.path.contains('.bak-'))
+          .toList();
+      expect(leftovers, isEmpty);
     });
   });
 }
